@@ -21,8 +21,8 @@ import Glibc
 #if canImport(Darwin)
 import Darwin
 #endif
-@_silgen_name("environ")
-var environ: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+
+// 注意：Darwin/Glibc 已声明 environ，直接用即可，不要重复 @_silgen_name。
 
 @objc(DSHLauncher)
 class DSHLauncher: NSObject {
@@ -172,8 +172,10 @@ class DSHLauncher: NSObject {
         argv.append(nil)
 
         var envp: [UnsafeMutablePointer<CChar>?] = []
-        var i = 0
-        while let e = environ[i] { envp.append(strdup(e)); i += 1 }
+        if let environ = environ {
+            var i = 0
+            while let e = environ[i] { envp.append(strdup(e)); i += 1 }
+        }
         for (k, v) in env { envp.append(strdup("\(k)=\(v)")) }
         envp.append(nil)
 
@@ -192,7 +194,10 @@ class DSHLauncher: NSObject {
         }
         posix_spawnattr_destroy(&attr)
         posix_spawn_file_actions_destroy(&fileActions)
-        if rc != 0 { log("posix_spawn rc=\(rc) \(String(cString: strerror(rc)))") }
+        if rc != 0 {
+            let errDesc = strerror(rc).map { String(cString: $0) } ?? "unknown"
+            log("posix_spawn rc=\(rc) \(errDesc)")
+        }
         return rc == 0 ? pid : -1
     }
 
