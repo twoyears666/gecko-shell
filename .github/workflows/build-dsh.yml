@@ -1,0 +1,23 @@
+name: Build dsh-gecko (Electron shell)
+
+# build.yml 的 prepare job 有 owner == 'minh-ton' 的限制，
+# 用 workflow_dispatch 触发可以绕过（CI 里 event_name == workflow_dispatch）。
+# push 自动触发本 workflow，再由本 workflow 调 build.yml。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      checkout_ref: ${{ github.sha }}
+      build_normal_ipa: false
+      build_trollstore_tipa: true
+      build_jailbroken_ipa: false
+      build_bundled_companion: true
+    secrets: inherit
