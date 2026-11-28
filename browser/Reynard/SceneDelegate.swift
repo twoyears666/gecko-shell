@@ -27,6 +27,34 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         handleIncomingURLContexts(connectionOptions.urlContexts)
+
+        // dsh-gecko: 如果本次启动没有外部 URL，就自动加载 dsh Web UI。
+        // 这就是 Electron 式外壳的行为 —— 启动即显示应用页面，不是浏览器首页。
+        if connectionOptions.urlContexts.isEmpty {
+            self.launchDSH(browserViewController)
+        }
+    }
+
+    // MARK: - dsh-gecko Electron 外壳
+
+    private func launchDSH(_ bvc: BrowserViewController) {
+        let launcher = DSHLauncher.shared
+        launcher.ensureKernel()
+        launcher.waitForKernel { [weak bvc, weak self] ok in
+            guard let bvc = bvc else { return }
+            guard ok else {
+                NSLog("[dsh-gecko] 内核没起来，仍尝试加载页面让用户看到真实状态")
+            }
+            DispatchQueue.main.async {
+                bvc.loadViewIfNeeded()
+                bvc.sidebarCoordinator.loadContentIfNeeded()
+                // 加载 dsh Web UI（Gecko 渲染，全屏）
+                bvc.sidebarCoordinator.openExternalURL(launcher.webURL)
+                // 隐藏 sidebar，进入全屏（Electron 式）
+                bvc.sidebarCoordinator.setFullscreen(true)
+                NSLog("[dsh-gecko] 已加载 dsh Web UI: %@", launcher.webURL.absoluteString)
+            }
+        }
     }
     
     func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
