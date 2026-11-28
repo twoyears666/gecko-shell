@@ -1,0 +1,72 @@
+diff --git a/widget/uikit/moz.build b/widget/uikit/moz.build
+index f5d8821773c0..6c116040b2fe 100644
+--- a/widget/uikit/moz.build
++++ b/widget/uikit/moz.build
+@@ -8,35 +8,60 @@ with Files("**"):
+ with Files("*TextInput*"):
+     BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
+ 
++with Files("GeckoEditableSupport.*"):
++    BUG_COMPONENT = ("Core", "DOM: UI Events & Focus Handling")
++
+ EXPORTS += [
+     "IOSBridge.h",
+ ]
+ 
+ EXPORTS.mozilla.widget += [
++    "BackgroundColor.h",
++    "CompositorWidgetChild.h",
++    "CompositorWidgetParent.h",
+     "EventDispatcher.h",
++    "GeckoViewRuntimeSupport.h",
+     "GeckoViewSupport.h",
+     "IOSView.h",
+     "nsWindow.h",
++    "UIKitCompositorWidget.h",
+ ]
+ 
+ EXPORTS.GeckoView += [
++    "GeckoViewRuntimeSupport.h",
+     "GeckoViewSwiftSupport.h",
+ ]
+ 
+ SOURCES += [
++    "BackgroundColor.mm",
++    "CompositorWidgetChild.cpp",
++    "CompositorWidgetParent.cpp",
+     "EventDispatcher.mm",
++    "ExternalResponseService.mm",
++    "GeckoEditableSupport.mm",
++    "GeckoKeyboardSupport.mm",
++    "GeckoPencilSupport.mm",
++    "GeckoPointerSupport.mm",
++    "GeckoTextDragSupport.mm",
++    "GeckoTouchSupport.mm",
++    "GeckoViewPrintSupport.mm",
+     "GfxInfo.cpp",
+     "IOSBridge.mm",
+     "MediaKeysEventSourceFactory.cpp",
+     "nsAppShell.mm",
+     "nsBidiKeyboard.mm",
++    "nsClipboard.mm",
++    "nsDeviceContextUIKit.mm",
++    "nsDragService.mm",
+     "nsLookAndFeel.mm",
+     "nsNativeThemeUIKit.mm",
++    "nsPrintSettingsServiceUIKit.mm",
+     "nsUserIdleServiceUIKit.cpp",
+     "nsWidgetFactory.mm",
+     "nsWindow.mm",
+     "ScreenHelperUIKit.mm",
+     "TextInputHandler.mm",
++    "UIKitCompositorWidget.cpp",
+     "UIKitUtils.mm",
+ ]
+ 
+@@ -55,5 +80,6 @@ XPCOM_MANIFESTS += [
+ ]
+ 
+ OS_LIBS += [
++    "-framework CoreGraphics",
+     "-framework UIKit",
+ ]

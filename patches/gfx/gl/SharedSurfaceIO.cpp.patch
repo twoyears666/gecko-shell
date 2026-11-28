@@ -1,0 +1,25 @@
+diff --git a/gfx/gl/SharedSurfaceIO.cpp b/gfx/gl/SharedSurfaceIO.cpp
+index 081138b5acc3..784a7a4f6ad3 100644
+--- a/gfx/gl/SharedSurfaceIO.cpp
++++ b/gfx/gl/SharedSurfaceIO.cpp
+@@ -12,6 +12,7 @@
+ #include "mozilla/layers/CompositeProcessFencesHolderMap.h"
+ #include "mozilla/layers/GpuFence.h"
+ #include "mozilla/layers/GpuFenceMTLSharedEvent.h"
++#include "mozilla/layers/IOSurfacePort.h"
+ #include "mozilla/layers/LayersSurfaces.h"  // for SurfaceDescriptor, etc
+ #include "mozilla/layers/LayersTypes.h"
+ 
+@@ -189,8 +190,10 @@ Maybe<layers::SurfaceDescriptor>
+ SharedSurface_IOSurface::ToSurfaceDescriptor() {
+   const bool isOpaque = false;  // RGBA
+   return Some(layers::SurfaceDescriptorMacIOSurface(
+-      mIOSurf->GetIOSurfaceID(), isOpaque, mIOSurf->GetYUVColorSpace(),
+-      mIOSurf->GetTransferFunction(), mFencesHolderId));
++      mIOSurf->GetIOSurfaceID(),
++      layers::IOSurfacePort::FromSurface(mIOSurf->GetIOSurfaceRef()), isOpaque,
++      mIOSurf->GetYUVColorSpace(), mIOSurf->GetTransferFunction(),
++      mFencesHolderId));
+ }
+ 
+ }  // namespace gl

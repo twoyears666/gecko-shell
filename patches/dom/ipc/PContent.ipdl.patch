@@ -1,0 +1,35 @@
+diff --git a/dom/ipc/PContent.ipdl b/dom/ipc/PContent.ipdl
+index f495247e4b97..5bea730b30fd 100644
+--- a/dom/ipc/PContent.ipdl
++++ b/dom/ipc/PContent.ipdl
+@@ -578,6 +578,10 @@ parent:
+     async UpdateRemotePrintSettings(MaybeDiscardedBrowsingContext aBc,
+                                     PrintData aPrintData);
+ 
++    // Allow content process to report compositor bridge abnormal
++    // shutdown with the active GPU process token.
++    [Priority=control] async NotifyGPUProcessLost(uint64_t aProcessToken);
++
+     async PExtensions();
+ 
+ child:
+@@ -611,7 +615,8 @@ child:
+       Endpoint<PImageBridgeChild> imageBridge,
+       Endpoint<PVRManagerChild> vr,
+       Endpoint<PRemoteMediaManagerChild> video,
+-      uint32_t[] namespaces);
++      uint32_t[] namespaces,
++      uint64_t processToken);
+ 
+     // Re-create the rendering stack using the given endpoints. This is sent
+     // after the compositor process has crashed. The new endpoints may be to a
+@@ -621,7 +626,8 @@ child:
+       Endpoint<PImageBridgeChild> bridge,
+       Endpoint<PVRManagerChild> vr,
+       Endpoint<PRemoteMediaManagerChild> video,
+-      uint32_t[] namespaces);
++      uint32_t[] namespaces,
++      uint64_t processToken);
+ 
+     async NetworkLinkTypeChange(uint32_t type);
+     async SocketProcessCrashed();

@@ -1,0 +1,311 @@
+diff --git a/modules/libpref/init/StaticPrefList.yaml b/modules/libpref/init/StaticPrefList.yaml
+index 964f67c02018..89cad2bdf327 100644
+--- a/modules/libpref/init/StaticPrefList.yaml
++++ b/modules/libpref/init/StaticPrefList.yaml
+@@ -3724,6 +3724,8 @@
+ #ifdef ANDROID
+   # Bug 1999950: Prelaunch 1 process on Android due to a performance regression.
+   value: 1
++#elif defined(XP_IOS)
++  value: 1
+ #else
+   value: 3
+ #endif
+@@ -6053,7 +6055,7 @@
+ # document.createEvent("TouchEvent").
+ - name: dom.w3c_touch_events.legacy_apis.enabled
+   type: bool
+-  value: @IS_ANDROID@
++  value: true
+   mirror: always
+ 
+ # W3C touch events
+@@ -6064,6 +6066,8 @@
+   type: int32_t
+ #if defined(XP_MACOSX)
+   value: 0
++#elif defined(XP_IOS)
++  value: 1
+ #else
+   value: 2
+ #endif
+@@ -6149,7 +6153,7 @@
+ # on aarch64 (Apple Silicon) MacOS.
+ - name: dom.webgpu.enabled
+   type: RelaxedAtomicBool
+-#if defined(XP_WIN) || defined(XP_MACOSX) && defined(MOZ_AARCH64)
++#if defined(XP_WIN) || defined (XP_IOS) || defined(XP_MACOSX) && defined(MOZ_AARCH64)
+   value: true
+ #else
+   value: @IS_EARLY_BETA_OR_EARLIER@
+@@ -6160,7 +6164,7 @@
+ # on a platform that supports the GPU process, else true.
+ - name: dom.webgpu.allow-in-parent
+   type: bool
+-#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID)
++#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID) || defined(XP_IOS)
+   value: false
+ #else
+   value: true
+@@ -6170,7 +6174,7 @@
+ # Is support for the Web GPU API enabled on service workers?
+ - name: dom.webgpu.service-workers.enabled
+   type: RelaxedAtomicBool
+-#if defined(XP_WIN) || defined(XP_MACOSX) && defined(MOZ_AARCH64)
++#if defined(XP_WIN) || defined(XP_IOS) || defined(XP_MACOSX) && defined(MOZ_AARCH64)
+   value: true
+ #else
+   value: @IS_EARLY_BETA_OR_EARLIER@
+@@ -6197,7 +6201,7 @@
+ 
+ - name: dom.webgpu.allow-present-without-readback
+   type: RelaxedAtomicBool
+-#if defined(XP_WIN) || defined(XP_MACOSX) || defined(XP_LINUX) && !defined(ANDROID)
++#if defined(XP_WIN) || defined(XP_MACOSX) || defined(XP_IOS) || defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #else
+   value: false
+@@ -6207,7 +6211,7 @@
+ # Whether WebGPU's GPUExternalTexture API is enabled.
+ - name: dom.webgpu.external-texture.enabled
+   type: bool
+-#if defined(XP_WIN) || defined(XP_MACOSX)
++#if defined(XP_WIN) || defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #else
+   value: false
+@@ -6429,7 +6433,7 @@
+ # Whether we should suspend inactive tabs or not
+ - name: dom.suspend_inactive.enabled
+   type: bool
+-  value: @IS_ANDROID@
++  value: @IS_MOBILE@
+   mirror: always
+ 
+ # The following three prefs control the maximum script run time before slow
+@@ -6736,7 +6740,7 @@
+ # or the parent/main process (false)
+ - name: extensions.webextensions.remote
+   type: RelaxedAtomicBool
+-  value: false
++  value: true
+   mirror: always
+ 
+ # Whether to expose the MockExtensionAPI test interface in tests.
+@@ -7351,6 +7355,8 @@
+   type: bool
+ #if defined(XP_MACOSX) || defined(XP_LINUX) && !defined(ANDROID)
+   value: true
++#elif defined(MOZ_WIDGET_UIKIT)
++  value: true
+ #elif defined(MOZ_WIDGET_ANDROID)
+   value: true
+ #elif defined(XP_WIN)
+@@ -7362,7 +7368,7 @@
+ 
+ - name: gfx.canvas.accelerated.allow-in-parent
+   type: bool
+-#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID)
++#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID) || defined(XP_IOS)
+   value: false
+ #else
+   value: true
+@@ -7667,6 +7673,8 @@
+     type: RelaxedAtomicBool
+ #if defined(MOZ_AARCH64) && defined(XP_MACOSX)
+     value: true
++#elif defined(XP_IOS)
++    value: true
+ #else
+     value: false
+ #endif
+@@ -7917,7 +7925,13 @@
+   # backend.
+ -   name: gfx.font_rendering.coretext.enabled
+     type: RelaxedAtomicBool
++#if defined(XP_IOS)
++  # iOS system fonts may restrict cmap/table access; CoreText
++  # shaping preserves correct system fallback behavior (including emoji).
++    value: true
++#else
+     value: false
++#endif
+     mirror: always
+ #endif
+ 
+@@ -10327,7 +10341,7 @@
+ # or executable but never both at the same time. OpenBSD defaults to W^X.
+ - name: javascript.options.content_process_write_protect_code
+   type: bool
+-#if defined(XP_OPENBSD)
++#if defined(XP_IOS) || defined(XP_OPENBSD)
+   value: true
+ #else
+   value: false
+@@ -10483,7 +10497,9 @@
+ 
+ - name: layers.gpu-process.enabled
+   type: bool
+-#if defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID) || defined(XP_MACOSX)
++# Enable GPU process by default on iOS so Rendering launches in a
++# dedicated NSExtension child process.
++#if defined(XP_WIN) || defined(MOZ_WIDGET_ANDROID) || defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #elif defined(MOZ_X11)
+   value: false  # we'd like this to be @IS_NIGHTLY_BUILD@, see Bug 1927058
+@@ -10711,7 +10727,7 @@
+ 
+ - name: layout.accessiblecaret.margin-left
+   type: float
+-  value: -18.5f
++  value: -17.0f
+   mirror: always
+ 
+ - name: layout.accessiblecaret.transition-duration
+@@ -12298,7 +12314,7 @@
+ - name: media.cubeb.sandbox
+   type: bool
+   mirror: always
+-#if defined(XP_LINUX) || defined(XP_WIN) || defined(XP_MACOSX)
++#if defined(XP_LINUX) || defined(XP_WIN) || defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #else
+   value: false
+@@ -12706,6 +12722,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12750,6 +12768,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12783,6 +12803,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12802,6 +12824,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12821,6 +12845,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12840,6 +12866,8 @@
+   value: true
+ #elif defined(XP_MACOSX)
+   value: true
++#elif defined(XP_IOS)
++  value: true
+ #elif defined(XP_LINUX) && !defined(ANDROID)
+   value: true
+ #elif defined(XP_FREEBSD)
+@@ -12866,7 +12894,7 @@
+   type: RelaxedAtomicBool
+ #if defined(XP_WIN)
+   value: true
+-#elif defined(XP_MACOSX)
++#elif defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #elif defined(XP_LINUX) || defined(ANDROID)
+   value: true
+@@ -12931,7 +12959,7 @@
+ #ifdef MOZ_FFMPEG
+ -   name: media.ffmpeg.enabled
+     type: RelaxedAtomicBool
+-  #if defined(XP_MACOSX)
++  #if defined(XP_MACOSX) || defined(XP_IOS)
+     value: false
+   #else
+     value: true
+@@ -15564,7 +15592,10 @@
+ - name: network.process.enabled
+   type: RelaxedAtomicBool
+   mirror: always
+-#if defined(ANDROID) || defined(MOZ_THUNDERBIRD) || defined(XP_IOS)
++# Enable socket process networking on iOS.
++#if defined(XP_IOS)
++  value: true
++#elif defined(ANDROID) || defined(MOZ_THUNDERBIRD)
+   value: false # see bug 1641427
+ #else
+   value: true
+@@ -15622,7 +15653,13 @@
+ - name: network.http.network_access_on_socket_process.enabled
+   type: RelaxedAtomicBool
+   mirror: always
++  #  value: false
++# Enable socket process networking on iOS.
++#if defined(XP_IOS)
++  value: true
++#else
+   value: false
++#endif
+ 
+ # Telemetry of traffic categories. Whether or not to enable HttpTrafficAnalyzer.
+ - name: network.traffic_analyzer.enabled
+@@ -19763,7 +19800,7 @@
+ # If the service is available, set threads to low-power mode when in the background.
+ - name: threads.use_low_power.enabled
+   type: RelaxedAtomicBool
+-#ifdef XP_MACOSX
++#if defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #else
+   value: @IS_NIGHTLY_BUILD@
+@@ -19772,10 +19809,10 @@
+ 
+ 
+ # If the process priority is set to background, put the main thread in the background.
+-# Currently off by default.
++# Enabled by default where low-power thread QoS is supported.
+ - name: threads.lower_mainthread_priority_in_background.enabled
+   type: bool
+-#ifdef XP_MACOSX
++#if defined(XP_MACOSX) || defined(XP_IOS)
+   value: true
+ #else
+   value: @IS_NIGHTLY_BUILD@
+@@ -19939,7 +19976,7 @@
+ # Use 17 for Ctrl, 18 for Alt, 91 or 224 for Meta, 0 for none.
+ - name: ui.key.accelKey
+   type: uint32_t
+-#ifdef XP_MACOSX
++#if defined(XP_MACOSX) || defined(XP_IOS)
+   value: 224
+ #else
+   value: 17
+@@ -20582,7 +20619,7 @@
+ # on a platform that supports the GPU process, else true.
+ - name: webgl.allow-in-parent
+   type: bool
+-#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID)
++#if defined(XP_WIN) || defined(XP_MACOSX) || defined(ANDROID) || defined(XP_IOS)
+   value: false
+ #else
+   value: true
