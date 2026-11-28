@@ -1,0 +1,12 @@
+Origin: Reynard (soum91)
+Label: Reynard (soum91)
+Suite: stable
+Codename: ios
+Version: 1.0
+Architectures: iphoneos-arm64
+Components: main
+Description: Reynard browser (Firefox Sync fork) and its tweaks, for Dopamine rootless
+Date: Sat, 28 Nov 2026 10:58:51 +0000
+SHA256:
+ 27b9d52ef8985d046a430f9e22e384243a00d50e5ac5ddc6e308d9158638fcd8 1083 Packages
+ 8e2e5a67113ac890a7820f332221bbc7e2365615f910b20e8542f703c519b798 612 Packages.gz

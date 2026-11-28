@@ -1,0 +1,32 @@
+Package: com.soum91.reynarddefault
+Version: 0.1.0.1
+Architecture: iphoneos-arm64
+Maintainer: soum91
+Installed-Size: 172
+Depends: ellekit
+Filename: debs/ReynardDefault-0.1.0-build-1.deb
+Size: 10072
+MD5sum: 4121c3d78891d5e3ea0a279e318934a4
+SHA1: f59f76d475cb186a356b190c0ec619ede635864a
+SHA256: 557df3cdb9702ca1a64262a63589159d57f89fdfea75d454b59d1e9e4d5ea455
+Section: Tweaks
+Description: Opens web links from other apps in Reynard instead of Safari (experimental)
+Author: soum91
+Name: Reynard Default Browser
+
+Package: com.soum91.webkitpatch
+Version: 0.1.0.1
+Architecture: iphoneos-arm64
+Maintainer: soum91
+Installed-Size: 412
+Depends: ellekit, preferenceloader
+Filename: debs/WebKitPatch-0.1.0-build-1.deb
+Size: 14912
+MD5sum: a3914883f9dd3e70083b13f2f3028fe4
+SHA1: 74cc9389e0ac915702947c078f464fd402f8a7f7
+SHA256: 6b9a6de13ad041ca24336b2ba54d46c780e524083a654fb1419fa176d2a2d474
+Section: Tweaks
+Description: Brings missing modern web features to the old system WebKit (JS polyfills, optional UA and feature flags) in Safari and apps (experimental)
+Author: soum91
+Name: WebKit Patch
+
