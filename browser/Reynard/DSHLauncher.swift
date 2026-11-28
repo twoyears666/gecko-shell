@@ -172,20 +172,21 @@ class DSHLauncher: NSObject {
         argv.append(nil)
 
         var envp: [UnsafeMutablePointer<CChar>?] = []
-        if let environ = environ {
-            var i = 0
-            while let e = environ[i] { envp.append(strdup(e)); i += 1 }
-        }
+        // Darwin 的 environ 是非 Optional 的 UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>
+        var i = 0
+        while let e = environ[i] { envp.append(strdup(e)); i += 1 }
         for (k, v) in env { envp.append(strdup("\(k)=\(v)")) }
         envp.append(nil)
 
-        var fileActions = posix_spawn_file_actions_t()
+        // iOS SDK: posix_spawn_file_actions_t = void* → Swift Optional raw pointer
+        // init(&x) 会给 x 写入句柄，所以初始化为 nil 即可
+        var fileActions: posix_spawn_file_actions_t? = nil
         posix_spawn_file_actions_init(&fileActions)
         let logC = logPath.withCString { strdup($0) }
         posix_spawn_file_actions_addopen(&fileActions, 1, logC!, O_WRONLY | O_CREAT | O_APPEND, 0o644)
         posix_spawn_file_actions_adddup2(&fileActions, 1, 2)
 
-        var attr = posix_spawnattr_t()
+        var attr: posix_spawnattr_t? = nil
         posix_spawnattr_init(&attr)
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID))
 
