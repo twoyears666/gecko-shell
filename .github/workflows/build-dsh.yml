@@ -1,4 +1,4 @@
-name: Build dsh-gecko (Electron shell)
+name: Build gecko-shell (Gecko rendering framework)
 
 # build.yml 的 prepare job 有 owner == 'minh-ton' 的限制，
 # 用 workflow_dispatch 触发可以绕过（CI 里 event_name == workflow_dispatch）。
