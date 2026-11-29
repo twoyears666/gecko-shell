@@ -1,0 +1,63 @@
+name: Auto-retry gecko-shell build
+
+# Gecko 全量编译很慢（3-5 小时），GitHub 托管 runner 的 job 有 6 小时硬上限。
+# 超时后 sccache 里已有大量编译产物，重跑一次会快很多。
+# 本 workflow 监听构建失败/超时，自动重新触发，最多重试 2 次（总共 3 次尝试）。
+on:
+  workflow_run:
+    workflows:
+      - "Build gecko-shell (Gecko rendering framework)"
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  retry:
+    # 只重试失败/超时，不重试成功或手动取消的
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' ||
+      github.event.workflow_run.conclusion == 'timed_out'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check retry count and re-trigger
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const owner = context.repo.owner;
+            const repo = context.repo.repo;
+
+            // 数这个 workflow 最近 10 次 run 里连续失败几次
+            const runs = await github.rest.actions.listWorkflowRunsForRepo({
+              owner, repo,
+              workflow_id: 'build-dsh.yml',
+              per_page: 10,
+            });
+
+            const recent = runs.data.workflow_runs;
+            let consecutiveFailures = 0;
+            for (const r of recent) {
+              if (r.conclusion === 'failure' || r.conclusion === 'timed_out') {
+                consecutiveFailures++;
+              } else {
+                break; // 遇到成功/取消就停，不算连续
+              }
+            }
+
+            core.info(`连续失败次数: ${consecutiveFailures}`);
+
+            // 最多重试 2 次
+            if (consecutiveFailures > 2) {
+              core.info('已达最大重试次数（2 次），停止自动重试');
+              return;
+            }
+
+            core.info('重新触发 gecko-shell 构建…');
+            await github.rest.actions.createWorkflowDispatch({
+              owner, repo,
+              workflow_id: 'build-dsh.yml',
+              ref: 'main',
+            });
+            core.info('✓ 已触发');

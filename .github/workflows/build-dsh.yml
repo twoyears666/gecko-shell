@@ -5,6 +5,17 @@ name: Build gecko-shell (Gecko rendering framework)
 on:
   push:
     branches: [main]
+    # 只监听会影响构建的文件。workflow 自身的改动不触发，
+    # 否则加 auto-retry 这次 push 会启动一个多余构建。
+    paths:
+      - 'browser/**'
+      - 'engine/**'
+      - 'patches/**'
+      - 'tools/**'
+      - 'addons/**'
+      - 'support/**'
+      - '.gitmodules'
+      - '.github/workflows/build.yml'
   workflow_dispatch:
 
 permissions:
@@ -12,6 +23,10 @@ permissions:
 
 jobs:
   build:
+    # GitHub 托管 runner 的 job 硬上限 6 小时。
+    # 设 350 分钟（5h50m），留 10 分钟给 sccache 把已编译的 object 写进缓存，
+    # 这样超时后自动重跑能命中缓存、快很多。
+    timeout-minutes: 350
     uses: ./.github/workflows/build.yml
     with:
       checkout_ref: ${{ github.sha }}
