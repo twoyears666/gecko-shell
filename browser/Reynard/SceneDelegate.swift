@@ -13,6 +13,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = (scene as? UIWindowScene) else { return }
         
+        // gecko-shell: 开启 Electron 式外壳模式（隐藏全部浏览器 chrome）。
+        // 必须在创建 VC 之前设 —— viewDidLoad 里的布局会读这个标志。
+        BrowserViewController.electronMode = true
+
         let browserViewController = BrowserViewController()
         browserViewController.sessionManager.setApplicationForeground(scene.activationState != .background)
         

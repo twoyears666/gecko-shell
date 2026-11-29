@@ -37,6 +37,15 @@ final class BrowserViewController: UIViewController, GeckoScreenOrientationDeleg
     )?
     private var preFullscreenOrientation: UIInterfaceOrientation?
     weak var fullscreenSession: GeckoSession?
+    /// gecko-shell: Electron 式外壳模式。
+    ///
+    /// 为 true 时隐藏所有浏览器 chrome（地址栏 / 标签栏 / 侧栏），
+    /// 内容区铺满整屏 —— 这样 gecko-shell 就是一个纯渲染壳，不是浏览器。
+    ///
+    /// 用 static 而不是实例属性：iPad 上真正显示内容的是 sidebar host
+    /// 内部通过 makeSidebarContentController() 另建的实例，实例属性传不进去。
+    static var electronMode = false
+
     private let allowsSidebarHosting: Bool
     private var shouldRestoreContentFocus = false
     private(set) var browserLayout = BrowserLayout.initial(
@@ -309,18 +318,34 @@ final class BrowserViewController: UIViewController, GeckoScreenOrientationDeleg
         NSLayoutConstraint.activate([
             contentView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             contentView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            contentView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor).withPriority(.defaultHigh),
-            contentView.bottomAnchor.constraint(equalTo: browserChrome.bottomToolbarTopAnchor).withPriority(.defaultHigh),
             browserChrome.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             browserChrome.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             browserChrome.topAnchor.constraint(equalTo: view.topAnchor),
             browserChrome.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            
+
             tabOverview.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tabOverview.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tabOverview.topAnchor.constraint(equalTo: view.topAnchor),
             tabOverview.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+
+        if Self.electronMode {
+            // gecko-shell: 隐藏全部浏览器 chrome，内容区铺满整屏。
+            // 注意不能只 isHidden —— contentView 的 bottom 原本绑在
+            // browserChrome.bottomToolbarTopAnchor 上，隐藏视图不改变约束，
+            // 内容区会留一条空白。所以这里换成直接贴 view 的上下边。
+            browserChrome.isHidden = true
+            tabBar.isHidden = true
+            NSLayoutConstraint.activate([
+                contentView.topAnchor.constraint(equalTo: view.topAnchor),
+                contentView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            ])
+        } else {
+            NSLayoutConstraint.activate([
+                contentView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor).withPriority(.defaultHigh),
+                contentView.bottomAnchor.constraint(equalTo: browserChrome.bottomToolbarTopAnchor).withPriority(.defaultHigh),
+            ])
+        }
     }
     
     private func configureBrowserChromeActions() {
