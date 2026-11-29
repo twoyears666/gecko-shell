@@ -23,10 +23,9 @@ permissions:
 
 jobs:
   build:
-    # GitHub 托管 runner 的 job 硬上限 6 小时。
-    # 设 350 分钟（5h50m），留 10 分钟给 sccache 把已编译的 object 写进缓存，
-    # 这样超时后自动重跑能命中缓存、快很多。
-    timeout-minutes: 350
+    # 注意：reusable workflow caller（uses:）不支持 timeout-minutes，
+    # 设了会让整个 workflow 解析失败。
+    # 用 GitHub 默认 6h 硬上限 + auto-retry.yml 处理超时。
     uses: ./.github/workflows/build.yml
     with:
       checkout_ref: ${{ github.sha }}
