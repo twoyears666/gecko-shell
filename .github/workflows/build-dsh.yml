@@ -2,7 +2,6 @@ name: Build gecko-shell (Gecko rendering framework)
 
 # build.yml 的 prepare job 有 owner == 'minh-ton' 的限制，
 # 用 workflow_dispatch 触发可以绕过（CI 里 event_name == workflow_dispatch）。
-# push 自动触发本 workflow，再由本 workflow 调 build.yml。
 on:
   push:
     branches: [main]
@@ -19,5 +18,42 @@ jobs:
       build_normal_ipa: false
       build_trollstore_tipa: true
       build_jailbroken_ipa: false
-      build_bundled_companion: true
+      build_bundled_companion: false
     secrets: inherit
+
+  # 把「嵌入包」（GeckoView.framework + 引擎扩展）发布成 release 资产，
+  # 供 dsh-ios 的 CI 直接下载内嵌 —— 这是 C 方案的关键交付物。
+  publish-embed-kit:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download embed kit artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: gecko-embed-kit
+          path: kit
+
+      - name: Show kit contents
+        run: |
+          ls -la kit
+          unzip -l kit/embed-kit.zip | head -30
+
+      - name: "Publish to release (tag: embed-kit)"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: embed-kit
+          name: gecko-shell embed kit
+          body: |
+            Gecko 渲染层嵌入包，供 dsh-ios 的 deb App 内嵌使用。
+
+            内容：
+              - Frameworks/GeckoView.framework
+              - PlugIns/Reynard Helper.appex（引擎进程）
+              - GIT_SHA（来源 commit）
+
+            由 CI 自动更新，不要手动改。
+          files: kit/embed-kit.zip
+          prerelease: true
+          overwrite_files: true

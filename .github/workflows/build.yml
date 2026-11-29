@@ -243,6 +243,29 @@ jobs:
       - name: Build app
         run: ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }}
 
+      # 给 dsh 用的「嵌入包」：把 Gecko 以 framework + 引擎扩展的形式产出，
+      # 让 dsh 的 deb App 可以直接内嵌，而不是装两个 App 用 URL scheme 通信。
+      - name: Package embed kit for dsh
+        run: |
+          set -eu
+          APP="dist/Reynard.xcarchive/Products/Applications/Reynard.app"
+          OUT="dist/embed-kit"
+          rm -rf "$OUT"
+          mkdir -p "$OUT/Frameworks" "$OUT/PlugIns"
+          cp -R "$APP/Frameworks/GeckoView.framework" "$OUT/Frameworks/"
+          cp -R "$APP/PlugIns/Reynard Helper.appex"   "$OUT/PlugIns/"
+          printf '%s\n' "$GITHUB_SHA" > "$OUT/GIT_SHA"
+          ( cd dist && zip -qry embed-kit.zip embed-kit )
+          echo "--- embed-kit 内容 ---"
+          find "$OUT" -maxdepth 3 | head -40
+
+      - name: Upload embed kit
+        uses: actions/upload-artifact@v4
+        with:
+          name: gecko-embed-kit
+          path: dist/embed-kit.zip
+          if-no-files-found: error
+
       - name: Create IPA
         if: ${{ matrix.variant == 'standard' && inputs.build_normal_ipa }}
         run: ./tools/release/create-ipa.sh
