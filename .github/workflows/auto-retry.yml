@@ -29,14 +29,16 @@ jobs:
             const owner = context.repo.owner;
             const repo = context.repo.repo;
 
-            // 数这个 workflow 最近 10 次 run 里连续失败几次
+            // 只数 build-dsh.yml 自己的 run（排除 workflow 语法校验等噪声）
             const runs = await github.rest.actions.listWorkflowRunsForRepo({
               owner, repo,
               workflow_id: 'build-dsh.yml',
-              per_page: 10,
+              per_page: 30,
             });
 
-            const recent = runs.data.workflow_runs;
+            const recent = runs.data.workflow_runs.filter(
+              r => r.name === 'Build gecko-shell (Gecko rendering framework)'
+            );
             let consecutiveFailures = 0;
             for (const r of recent) {
               if (r.conclusion === 'failure' || r.conclusion === 'timed_out') {
