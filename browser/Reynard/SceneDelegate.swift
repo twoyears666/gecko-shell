@@ -28,32 +28,29 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         handleIncomingURLContexts(connectionOptions.urlContexts)
 
-        // dsh-gecko: 如果本次启动没有外部 URL，就自动加载 dsh Web UI。
-        // 这就是 Electron 式外壳的行为 —— 启动即显示应用页面，不是浏览器首页。
+        // gecko-shell: 纯渲染框架 —— 不编译 dsh、不起内核。
+        // 内核由 dsh 主包负责起；本 App 只负责用 Gecko 渲染传入的 URL。
+        // 没有外部 URL 且配置了默认 URL 时，加载默认页面（也是全屏）。
         if connectionOptions.urlContexts.isEmpty {
-            self.launchDSH(browserViewController)
+            self.loadDefaultIfConfigured(browserViewController)
         }
     }
 
-    // MARK: - dsh-gecko Electron 外壳
+    // MARK: - gecko-shell 框架入口
 
-    private func launchDSH(_ bvc: BrowserViewController) {
-        let launcher = DSHLauncher.shared
-        launcher.ensureKernel()
-        launcher.waitForKernel { [weak bvc, weak self] ok in
-            guard let bvc = bvc else { return }
-            guard ok else {
-                NSLog("[dsh-gecko] 内核没起来，仍尝试加载页面让用户看到真实状态")
-            }
-            DispatchQueue.main.async {
-                bvc.loadViewIfNeeded()
-                bvc.sidebarCoordinator.loadContentIfNeeded()
-                // 加载 dsh Web UI（Gecko 渲染，全屏）
-                bvc.sidebarCoordinator.openExternalURL(launcher.webURL)
-                // 隐藏 sidebar，进入全屏（Electron 式）
-                bvc.sidebarCoordinator.setFullscreen(true)
-                NSLog("[dsh-gecko] 已加载 dsh Web UI: %@", launcher.webURL.absoluteString)
-            }
+    /// 默认 URL：从 App 的 Info.plist 读 GSHDefaultURL。
+    /// dsh 主包可通过 URL scheme 覆盖；这里只是「没有入参时」的兜底。
+    private func loadDefaultIfConfigured(_ bvc: BrowserViewController) {
+        guard let s = Bundle.main.object(forInfoDictionaryKey: "GSHDefaultURL") as? String,
+              let url = URL(string: s), !s.isEmpty else {
+            return   // 没配置默认 URL 就保持 Reynard 原样（浏览器首页）
+        }
+        DispatchQueue.main.async {
+            bvc.loadViewIfNeeded()
+            bvc.sidebarCoordinator.loadContentIfNeeded()
+            bvc.sidebarCoordinator.openExternalURL(url)
+            bvc.sidebarCoordinator.setFullscreen(true)
+            NSLog("[gecko-shell] 加载默认 URL: %@", url.absoluteString)
         }
     }
     
@@ -164,6 +161,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             browserViewController.loadViewIfNeeded()
             browserViewController.sidebarCoordinator.loadContentIfNeeded()
             browserViewController.sidebarCoordinator.openExternalURL(resolvedURL)
+            // gecko-shell: 由 dsh 主包经 gsh:// 唤起时，隐藏浏览器 chrome 进全屏
+            if incomingURL.scheme?.lowercased() == "gsh" {
+                browserViewController.sidebarCoordinator.setFullscreen(true)
+            }
         }
     }
     
@@ -176,6 +177,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             return incomingURL
         }
         
+        // gecko-shell: gsh://open?url=<encoded> 或 gsh://<host>/... 都支持
+        if scheme == "gsh",
+              let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
+              let encodedURL = components.queryItems?.first(where: { $0.name == "url" })?.value {
+            return URL(string: encodedURL)
+        }
+
         guard scheme == "reynard",
               let components = URLComponents(url: incomingURL, resolvingAgainstBaseURL: false),
               let encodedURL = components.queryItems?.first(where: { $0.name == "url" })?.value else {

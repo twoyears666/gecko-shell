@@ -11,12 +11,15 @@
 			<string>com.minh-ton.Reynard</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
+				<string>gsh</string>
 				<string>reynard</string>
 				<string>http</string>
 				<string>https</string>
 			</array>
 		</dict>
 	</array>
+	<key>GSHDefaultURL</key>
+	<string>http://127.0.0.1:3080/?token=dshios-fixed-token-8f3a2c</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
