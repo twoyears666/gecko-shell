@@ -69,9 +69,13 @@ if ! rustup target list | grep -q "^$TARGET (installed)"; then
 fi
 
 cd "$FIREFOX_DIR"
-# Keep verification on by default in the app, but permit the user to disable
-# it through Gecko's xpinstall.signatures.required preference.
-export MOZ_REQUIRE_SIGNING=0
+# gecko-shell: 不要设置 MOZ_REQUIRE_SIGNING。
+#
+# 上游 toolkit/moz.configure 把它定义成无 nargs 的布尔开关：
+#     option(env="MOZ_REQUIRE_SIGNING", default=require_signing, ...)
+# 只认「存在/不存在」，不认 `=0`。设成 0 会被当成「给了值」，
+# configure 直接报 `MOZ_REQUIRE_SIGNING takes 0 values` 中止。
+# 不设这个变量 = 不强制 add-on 签名，正是我们要的行为。
 ./mach build
 
 rm "$FIREFOX_DIR/.mozconfig"
