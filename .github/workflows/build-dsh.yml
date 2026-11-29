@@ -18,7 +18,10 @@ jobs:
       build_normal_ipa: false
       build_trollstore_tipa: true
       build_jailbroken_ipa: false
-      build_bundled_companion: false
+      # 必须为 true：build.yml 的 prepare job 条件是
+      #   owner == minh-ton || event == workflow_dispatch || inputs.build_bundled_companion
+      # push 触发时前两个都不满足，只有这个为 true 才会真正构建。
+      build_bundled_companion: true
     secrets: inherit
 
   # 把「嵌入包」（GeckoView.framework + 引擎扩展）发布成 release 资产，
