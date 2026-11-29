@@ -1,0 +1,24 @@
+name: Manual Build gecko-shell
+
+# 可手动 dispatch 的普通 workflow（有 runs-on，API 能触发）。
+# 它 upstream 调用 build-dsh.yml 里那套完整构建。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger full build via repository_dispatch
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.repos.createDispatchEvent({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              event_type: 'gecko-shell-build',
+            });
+            core.info('✓ dispatched gecko-shell-build');
