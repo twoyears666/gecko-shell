@@ -16,6 +16,7 @@ on:
       - 'support/**'
       - '.gitmodules'
       - '.github/workflows/build.yml'
+      - '.github/workflows/build-dsh.yml'
   workflow_dispatch:
 
 permissions:
