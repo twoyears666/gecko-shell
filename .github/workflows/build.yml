@@ -127,6 +127,19 @@ jobs:
         with:
           xcode-version: '26.6'
 
+      # Firefox/Gecko 全量构建非常吃磁盘（obj 目录 + Xcode DerivedData 可达数十 GB）。
+      # 上次构建出现「静默卡 3 小时后被杀」，磁盘耗尽是常见原因之一。
+      # 清掉用不到的东西，并把磁盘余量打进日志方便排查。
+      - name: Free disk space
+        run: |
+          echo "=== 清理前 ==="
+          df -h /
+          rm -rf ~/Library/Developer/CoreSimulator/Caches 2>/dev/null || true
+          sudo rm -rf /Library/Developer/CoreSimulator/Profiles/Runtimes 2>/dev/null || true
+          rm -rf ~/Library/Developer/Xcode/DerivedData 2>/dev/null || true
+          echo "=== 清理后 ==="
+          df -h /
+
       - name: Install build dependencies
         run: |
           brew install python@3.12 lld cbindgen llvm
@@ -183,12 +196,19 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
+      - name: Disk before Build Gecko
+        run: df -h /
+
       - name: Build Gecko
         env:
           CC: clang
           CXX: clang++
           LD: ld64.lld
         run: ./tools/development/build-gecko.sh ${{ matrix.build_args }}
+
+      - name: Disk after Build Gecko
+        if: always()
+        run: df -h /
 
       # Share the compiled engine so other projects (firefox-gecko-ios) can
       # build GeckoView without compiling Gecko again. Publishing happens in

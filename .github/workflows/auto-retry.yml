@@ -12,7 +12,7 @@ on:
 
 permissions:
   actions: read
-  contents: read
+  contents: write   # createDispatchEvent 需要
 
 jobs:
   retry:
@@ -56,10 +56,9 @@ jobs:
               return;
             }
 
-            core.info('重新触发 gecko-shell 构建…');
-            await github.rest.actions.createWorkflowDispatch({
+            core.info('重新触发 gecko-shell 构建（repository_dispatch）…');
+            await github.rest.repos.createDispatchEvent({
               owner, repo,
-              workflow_id: 'build-dsh.yml',
-              ref: 'main',
+              event_type: 'gecko-shell-build',
             });
             core.info('✓ 已触发');

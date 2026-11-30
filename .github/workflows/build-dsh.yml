@@ -18,6 +18,10 @@ on:
       - '.github/workflows/build.yml'
       - '.github/workflows/build-dsh.yml'
   workflow_dispatch:
+  # auto-retry.yml 用 repository_dispatch 触发（workflow_dispatch API
+  # 对 reusable workflow caller 不可用，会返回 422）。
+  repository_dispatch:
+    types: [gecko-shell-build]
 
 permissions:
   contents: write
