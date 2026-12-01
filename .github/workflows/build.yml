@@ -196,10 +196,31 @@ jobs:
       - name: Set up sccache
         uses: mozilla-actions/sccache-action@v0.0.11
 
+      # ── Gecko 构建产物缓存 ──────────────────────────────────────────
+      #
+      # 为什么需要它：LTO 链接 libxul 要 2.5 小时，而且**无法被 sccache 缓存**
+      # （sccache 只缓存编译产物，链接不在其中）。所以每次构建都要重跑 3.5h。
+      #
+      # 这里把链接后的 dist/ 整体缓存起来，key 由 Firefox 版本 + 补丁 +
+      # 构建参数决定。命中时直接跳过整个 Build Gecko，构建从 3.5h 降到 ~15 分钟。
+      #
+      # LTO 保持不变 —— 产物性能不受影响，只是复用了上次的结果。
+      - name: Restore Gecko build output
+        id: gecko-dist
+        uses: actions/cache/restore@v4
+        with:
+          path: engine/firefox/obj-aarch64-apple-ios/dist
+          key: gecko-dist-${{ matrix.variant }}-${{ hashFiles('engine/release.txt', 'patches/**', '.gitmodules') }}
+          restore-keys: |
+            gecko-dist-${{ matrix.variant }}-
+
       - name: Disk before Build Gecko
+        if: steps.gecko-dist.outputs.cache-hit != 'true'
         run: df -h /
 
       - name: Build Gecko
+        if: steps.gecko-dist.outputs.cache-hit != 'true'
+        id: gecko-build
         env:
           CC: clang
           CXX: clang++
@@ -209,6 +230,21 @@ jobs:
       - name: Disk after Build Gecko
         if: always()
         run: df -h /
+
+      - name: Save Gecko build output
+        if: steps.gecko-dist.outputs.cache-hit != 'true' && steps.gecko-build.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: engine/firefox/obj-aarch64-apple-ios/dist
+          key: gecko-dist-${{ matrix.variant }}-${{ hashFiles('engine/release.txt', 'patches/**', '.gitmodules') }}
+
+      - name: Report Gecko cache status
+        run: |
+          if [ "${{ steps.gecko-dist.outputs.cache-hit }}" = "true" ]; then
+            echo "::notice::Gecko 构建产物命中缓存，跳过编译（LTO 链接也一并复用）"
+          else
+            echo "::notice::Gecko 未命中缓存，本次完整构建（约 3.5 小时）"
+          fi
 
       # Share the compiled engine so other projects (firefox-gecko-ios) can
       # build GeckoView without compiling Gecko again. Publishing happens in
