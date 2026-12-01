@@ -851,7 +851,12 @@
 				MTL_FAST_MATH = YES;
 				SDKROOT = iphoneos;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
-				SWIFT_COMPILATION_MODE = wholemodule;
+				// gecko-shell: 整模块编译（wholemodule）会把 60 个 GeckoView
+				// Swift 文件塞进一个前端进程，内存峰值过高 —— 在 GitHub 3-4 核
+				// runner 上连续两次 OOM 被杀（日志停在 "Compiling bridging
+				// header"，无任何错误信息）。改成单文件编译，内存可控。
+				// 代价：跨文件优化变少、编译稍慢，但能编完。
+				SWIFT_COMPILATION_MODE = singlefile;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				VALIDATE_PRODUCT = YES;
 			};

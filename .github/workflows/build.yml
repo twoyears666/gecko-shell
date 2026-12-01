@@ -261,7 +261,18 @@ jobs:
         run: brew install ldid
 
       - name: Build app
-        run: ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }}
+        run: |
+          set +e
+          ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }} 2>&1 | tee /tmp/buildapp.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::Build app 失败 (rc=$rc)"
+            echo "=== 错误摘要 ==="
+            grep -nE "error:|fatal error|BUILD FAILED|The following build commands failed" /tmp/buildapp.log | tail -40 || true
+            echo "=== 最后 60 行 ==="
+            tail -60 /tmp/buildapp.log || true
+          fi
+          exit "$rc"
 
       # 给 dsh 用的「嵌入包」：把 Gecko 以 framework + 引擎扩展的形式产出，
       # 让 dsh 的 deb App 可以直接内嵌，而不是装两个 App 用 URL scheme 通信。
