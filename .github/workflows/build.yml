@@ -296,75 +296,77 @@ jobs:
       - name: Install packaging dependencies
         run: brew install ldid
 
-      - name: Build app
+      # ── 只构建 dsh 需要的两个 target ──────────────────────────────
+      #
+      # 原本这里跑 build-app.sh，会编译 Reynard App（318 个 Swift 文件）
+      # 并打 IPA。但 dsh 内嵌 Gecko 只需要：
+      #     GeckoView.framework   （API 层）
+      #     Reynard Helper.appex  （引擎进程）
+      #     XUL + 一堆 dylib      （引擎主体，来自 Gecko dist）
+      # 那 318 个文件的 App 对我们毫无用处，而且：
+      #   · wholemodule 编译它 → OOM（连续两次被杀）
+      #   · singlefile 编译它 → 太慢（6 小时跑不完被 GitHub 终止）
+      # 所以直接跳过 App，只编两个小 target。
+      - name: Build GeckoView + engine extension
         run: |
-          set +e
-          ./tools/release/build-app.sh --no-signing ${{ inputs.nightly && '--nightly' || '' }} 2>&1 | tee /tmp/buildapp.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ]; then
-            echo "::error::Build app 失败 (rc=$rc)"
-            echo "=== 错误摘要 ==="
-            grep -nE "error:|fatal error|BUILD FAILED|The following build commands failed" /tmp/buildapp.log | tail -40 || true
-            echo "=== 最后 60 行 ==="
-            tail -60 /tmp/buildapp.log || true
-          fi
-          exit "$rc"
+          set -euo pipefail
+          cd browser
+          xcodebuild \
+            -project Reynard.xcodeproj \
+            -target GeckoView \
+            -target "Reynard Helper" \
+            -sdk iphoneos \
+            -arch arm64 \
+            -configuration Release \
+            -derivedDataPath ../dist/dd \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
 
-      # 给 dsh 用的「嵌入包」：把 Gecko 以 framework + 引擎扩展的形式产出，
-      # 让 dsh 的 deb App 可以直接内嵌，而不是装两个 App 用 URL scheme 通信。
+      # 复刻 AddGecko.sh 的逻辑，但目标不是 App bundle 而是 embed-kit 目录。
       - name: Package embed kit for dsh
         run: |
-          set -eu
-          APP="dist/Reynard.xcarchive/Products/Applications/Reynard.app"
+          set -euo pipefail
+          DD="dist/dd/Build/Products/Release-iphoneos"
+          DIST="engine/firefox/obj-aarch64-apple-ios/dist"
           OUT="dist/embed-kit"
+          FWDIR="$OUT/Frameworks/GeckoView.framework/Frameworks"
+
           rm -rf "$OUT"
-          mkdir -p "$OUT/Frameworks" "$OUT/PlugIns"
-          cp -R "$APP/Frameworks/GeckoView.framework" "$OUT/Frameworks/"
-          cp -R "$APP/PlugIns/Reynard Helper.appex"   "$OUT/PlugIns/"
+          mkdir -p "$OUT/Frameworks" "$OUT/PlugIns" "$FWDIR"
+
+          test -d "$DD/GeckoView.framework" || { echo "❌ 没生成 GeckoView.framework"; ls -la "$DD" || true; exit 1; }
+          test -d "$DD/Reynard Helper.appex" || { echo "❌ 没生成 Reynard Helper.appex"; ls -la "$DD" || true; exit 1; }
+
+          cp -R "$DD/GeckoView.framework" "$OUT/Frameworks/"
+          cp -R "$DD/Reynard Helper.appex" "$OUT/PlugIns/"
+
+          # XUL + dylib 放 Frameworks 顶层（与 App 内布局一致）
+          cp -fL "$DIST/bin/"*.dylib "$OUT/Frameworks/"
+          cp -fL "$DIST/bin/XUL" "$OUT/Frameworks/XUL"
+
+          # GeckoView.framework/Frameworks 放其余资源
+          rsync -rlL --exclude "XUL" --exclude "*.dylib" \
+                --exclude "Test*" --exclude "test_*" --exclude "*_unittest" \
+                "$DIST/bin/" "$FWDIR/"
+
+          # default-theme（缺了会报错）
+          mkdir -p "$FWDIR/default-theme"
+          cp -RfL "engine/firefox/toolkit/mozapps/extensions/default-theme/" "$FWDIR/default-theme/"
+          echo "resource default-theme file:default-theme/" >> "$FWDIR/chrome.manifest"
+
           printf '%s\n' "$GITHUB_SHA" > "$OUT/GIT_SHA"
           ( cd dist && zip -qry embed-kit.zip embed-kit )
-          echo "--- embed-kit 内容 ---"
-          find "$OUT" -maxdepth 3 | head -40
+
+          echo "=== embed-kit 内容 ==="
+          find "$OUT" -maxdepth 2 | head -30
+          echo "=== 大小 ==="
+          du -sh "$OUT" dist/embed-kit.zip
 
       - name: Upload embed kit
         uses: actions/upload-artifact@v4
         with:
           name: gecko-embed-kit
           path: dist/embed-kit.zip
-          if-no-files-found: error
-
-      - name: Create IPA
-        if: ${{ matrix.variant == 'standard' && inputs.build_normal_ipa }}
-        run: ./tools/release/create-ipa.sh
-
-      - name: Create TrollStore TIPA
-        if: ${{ matrix.variant == 'standard' && inputs.build_trollstore_tipa }}
-        run: ./tools/release/create-ipa.sh --trollstore
-
-      - name: Create Jailbroken IPA
-        if: ${{ matrix.variant == 'nojemalloc' && inputs.build_jailbroken_ipa }}
-        run: ./tools/release/create-ipa.sh --jailbroken
-
-      - name: Upload IPA
-        if: ${{ matrix.variant == 'standard' && inputs.build_normal_ipa }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Reynard.ipa
-          path: dist/Reynard.ipa
-          if-no-files-found: error
-
-      - name: Upload TrollStore TIPA
-        if: ${{ matrix.variant == 'standard' && inputs.build_trollstore_tipa }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Reynard-TrollStore.tipa
-          path: dist/Reynard-TrollStore.tipa
-          if-no-files-found: error
-
-      - name: Upload Jailbroken IPA
-        if: ${{ matrix.variant == 'nojemalloc' && inputs.build_jailbroken_ipa }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: Reynard-Jailbroken.ipa
-          path: dist/Reynard-Jailbroken.ipa
           if-no-files-found: error
