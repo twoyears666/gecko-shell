@@ -361,7 +361,6 @@ jobs:
             -emit-library \
             -module-name GeckoShell \
             -target arm64-apple-ios13.0 \
-            -miphoneos-version-min=13.0 \
             -sdk "$SDK_PATH" \
             -F "$DD" \
             -framework GeckoView \
