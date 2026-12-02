@@ -338,6 +338,44 @@ jobs:
           fi
           exit "$rc"
 
+      # ── 编译 GeckoShell.framework（我们的 Swift 封装层）─────────────────
+      #
+      # 为什么在这里编而不是在 dsh-ios 那边编：
+      #   .swiftmodule 不跨 Swift 编译器版本兼容。GeckoView.framework 是用
+      #   本 job 的 Xcode 26.6 编的，dsh-ios 那边是 Xcode 16.4 —— 那边
+      #   `import GeckoView` 必然失败。所以必须在同一工具链里编好。
+      #
+      # 对外暴露：
+      #   gsh_bootstrap(argc, argv)           初始化 Gecko 主进程
+      #   [GSHShell makeViewControllerWithURL:] 全屏渲染一个 URL
+      - name: Build GeckoShell.framework
+        run: |
+          set -x
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          DD="dist/products/Release-iphoneos"
+          FW="$DD/GeckoShell.framework"
+          rm -rf "$FW"
+          mkdir -p "$FW"
+
+          xcrun swiftc \
+            -emit-library \
+            -module-name GeckoShell \
+            -target arm64-apple-ios13.0 \
+            -miphoneos-version-min=13.0 \
+            -sdk "$SDK_PATH" \
+            -F "$DD" \
+            -framework GeckoView \
+            -Xlinker -install_name -Xlinker @rpath/GeckoShell.framework/GeckoShell \
+            -Xlinker -rpath -Xlinker @executable_path/Frameworks \
+            -O \
+            browser/GeckoShell/GSHShell.swift \
+            -o "$FW/GeckoShell"
+
+          cp browser/GeckoShell/GeckoShell-Info.plist "$FW/Info.plist"
+          chmod 755 "$FW/GeckoShell"
+          file "$FW/GeckoShell"
+          otool -L "$FW/GeckoShell" | grep -E "GeckoView|GeckoShell" || true
+
       # 复刻 AddGecko.sh 的逻辑，但目标不是 App bundle 而是 embed-kit 目录。
       # 用 set -x 输出每条命令 —— 上次失败时这一步零输出，无法定位。
       - name: Package embed kit for dsh
@@ -360,12 +398,17 @@ jobs:
             echo "::error::没生成 GeckoView.framework"
             exit 1
           fi
+          if [ ! -d "$DD/GeckoShell.framework" ]; then
+            echo "::error::没生成 GeckoShell.framework"
+            exit 1
+          fi
           if [ ! -d "$DD/Reynard Helper.appex" ]; then
             echo "::error::没生成 Reynard Helper.appex"
             exit 1
           fi
 
           cp -R "$DD/GeckoView.framework" "$OUT/Frameworks/"
+          cp -R "$DD/GeckoShell.framework" "$OUT/Frameworks/"
           cp -R "$DD/Reynard Helper.appex" "$OUT/PlugIns/"
 
           cp -fL "$DIST/bin/"*.dylib "$OUT/Frameworks/"
