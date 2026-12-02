@@ -309,8 +309,12 @@ jobs:
       # 所以直接跳过 App，只编两个小 target。
       - name: Build GeckoView + engine extension
         run: |
-          set -euo pipefail
-          cd browser
+          set +e
+          cd browser || exit 1
+          # 注意：-target 和 -derivedDataPath 不能同时用
+          # （xcodebuild: error: The flag -scheme, -testProductsPath,
+          #   or -xctestrun is required when specifying -derivedDataPath）
+          # 改用 SYMROOT/OBJROOT 指定产物位置。
           xcodebuild \
             -project Reynard.xcodeproj \
             -target GeckoView \
@@ -318,17 +322,27 @@ jobs:
             -sdk iphoneos \
             -arch arm64 \
             -configuration Release \
-            -derivedDataPath ../dist/dd \
+            SYMROOT="$PWD/../dist/products" \
+            OBJROOT="$PWD/../dist/obj" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee /tmp/xcb.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            echo "::error::xcodebuild 失败 (rc=$rc)"
+            echo "=== 错误摘要 ==="
+            grep -nE "error:|BUILD FAILED|The following build commands failed" /tmp/xcb.log | tail -30 || true
+            echo "=== 最后 40 行 ==="
+            tail -40 /tmp/xcb.log || true
+          fi
+          exit "$rc"
 
       # 复刻 AddGecko.sh 的逻辑，但目标不是 App bundle 而是 embed-kit 目录。
       - name: Package embed kit for dsh
         run: |
           set -euo pipefail
-          DD="dist/dd/Build/Products/Release-iphoneos"
+          DD="dist/products/Release-iphoneos"
           DIST="engine/firefox/obj-aarch64-apple-ios/dist"
           OUT="dist/embed-kit"
           FWDIR="$OUT/Frameworks/GeckoView.framework/Frameworks"
