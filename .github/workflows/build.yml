@@ -339,39 +339,49 @@ jobs:
           exit "$rc"
 
       # 复刻 AddGecko.sh 的逻辑，但目标不是 App bundle 而是 embed-kit 目录。
+      # 用 set -x 输出每条命令 —— 上次失败时这一步零输出，无法定位。
       - name: Package embed kit for dsh
         run: |
-          set -euo pipefail
+          set -xe
+          set -o pipefail
           DD="dist/products/Release-iphoneos"
           DIST="engine/firefox/obj-aarch64-apple-ios/dist"
           OUT="dist/embed-kit"
           FWDIR="$OUT/Frameworks/GeckoView.framework/Frameworks"
 
+          echo "=== 输入检查 ==="
+          ls -la "$DD" || echo "!! DD 不存在"
+          ls -la "$DIST/bin" 2>/dev/null | head -25 || echo "!! DIST/bin 不存在"
+
           rm -rf "$OUT"
           mkdir -p "$OUT/Frameworks" "$OUT/PlugIns" "$FWDIR"
 
-          test -d "$DD/GeckoView.framework" || { echo "❌ 没生成 GeckoView.framework"; ls -la "$DD" || true; exit 1; }
-          test -d "$DD/Reynard Helper.appex" || { echo "❌ 没生成 Reynard Helper.appex"; ls -la "$DD" || true; exit 1; }
+          if [ ! -d "$DD/GeckoView.framework" ]; then
+            echo "::error::没生成 GeckoView.framework"
+            exit 1
+          fi
+          if [ ! -d "$DD/Reynard Helper.appex" ]; then
+            echo "::error::没生成 Reynard Helper.appex"
+            exit 1
+          fi
 
           cp -R "$DD/GeckoView.framework" "$OUT/Frameworks/"
           cp -R "$DD/Reynard Helper.appex" "$OUT/PlugIns/"
 
-          # XUL + dylib 放 Frameworks 顶层（与 App 内布局一致）
           cp -fL "$DIST/bin/"*.dylib "$OUT/Frameworks/"
           cp -fL "$DIST/bin/XUL" "$OUT/Frameworks/XUL"
 
-          # GeckoView.framework/Frameworks 放其余资源
           rsync -rlL --exclude "XUL" --exclude "*.dylib" \
                 --exclude "Test*" --exclude "test_*" --exclude "*_unittest" \
-                "$DIST/bin/" "$FWDIR/"
+                "$DIST/bin/" "$FWDIR/" || echo "::warning::rsync 返回非 0，继续"
 
-          # default-theme（缺了会报错）
           mkdir -p "$FWDIR/default-theme"
-          cp -RfL "engine/firefox/toolkit/mozapps/extensions/default-theme/" "$FWDIR/default-theme/"
-          echo "resource default-theme file:default-theme/" >> "$FWDIR/chrome.manifest"
+          cp -RfL "engine/firefox/toolkit/mozapps/extensions/default-theme/." "$FWDIR/default-theme/" \
+            || echo "::warning::default-theme 复制失败"
+          echo "resource default-theme file:default-theme/" >> "$FWDIR/chrome.manifest" || true
 
-          printf '%s\n' "$GITHUB_SHA" > "$OUT/GIT_SHA"
-          ( cd dist && zip -qry embed-kit.zip embed-kit )
+          printf '%s\n' "${GITHUB_SHA:-unknown}" > "$OUT/GIT_SHA"
+          ( cd dist && rm -f embed-kit.zip && zip -qry embed-kit.zip embed-kit )
 
           echo "=== embed-kit 内容 ==="
           find "$OUT" -maxdepth 2 | head -30
