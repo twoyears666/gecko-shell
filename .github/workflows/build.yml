@@ -357,13 +357,27 @@ jobs:
           rm -rf "$FW"
           mkdir -p "$FW"
 
+          # GeckoView 模块的公开 API 引用了 ObjC 类型，所以 import 它时
+          # Swift 会连带加载它编译时用的 bridging header
+          # （Reynard-Bridging-Header.h）。必须把那个 header 及其依赖
+          # 的头文件目录都提供给编译器，否则报
+          # "ExtensionBridge.h file not found / failed to import bridging header"。
+          GECKO_DIST="engine/firefox/obj-aarch64-apple-ios/dist"
+
           xcrun swiftc \
             -emit-library \
             -module-name GeckoShell \
             -target arm64-apple-ios13.0 \
             -sdk "$SDK_PATH" \
+            -I "$GECKO_DIST/include" \
+            -I browser/Helper \
+            -I browser/GeckoView/Runtime \
+            -I browser/Reynard/JIT \
+            -I browser/Reynard/Bridging \
+            -I browser/Reynard/Shared \
             -F "$DD" \
             -framework GeckoView \
+            -import-objc-header browser/Reynard/Bridging/Reynard-Bridging-Header.h \
             -Xlinker -install_name -Xlinker @rpath/GeckoShell.framework/GeckoShell \
             -Xlinker -rpath -Xlinker @executable_path/Frameworks \
             -O \
