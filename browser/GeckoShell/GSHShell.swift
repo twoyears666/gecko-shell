@@ -24,6 +24,26 @@
 
 import UIKit
 import GeckoView
+import Darwin
+
+// MARK: - persona spawn（以 root 身份起子进程）
+//
+// 这三个函数不在 Swift 的公开 overlay 里，必须用 @_silgen_name 声明。
+// POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 的值是 1（不是 0x40000000）。
+@_silgen_name("posix_spawnattr_set_persona_np")
+private func gsh_spawnattr_set_persona_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
+    _ persona: UInt32, _ flags: UInt32) -> Int32
+
+@_silgen_name("posix_spawnattr_set_persona_uid_np")
+private func gsh_spawnattr_set_persona_uid_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
+    _ uid: uid_t) -> Int32
+
+@_silgen_name("posix_spawnattr_set_persona_gid_np")
+private func gsh_spawnattr_set_persona_gid_np(
+    _ attr: UnsafeMutablePointer<posix_spawnattr_t?>,
+    _ gid: gid_t) -> Int32
 
 // MARK: - 文件日志
 
@@ -78,6 +98,119 @@ public func gsh_gecko_version() -> UnsafePointer<CChar>? {
     return (strdup(v) as UnsafeMutablePointer<CChar>?).map { UnsafePointer($0) }
 }
 
+// MARK: - JIT（引擎子进程必需）
+
+/// Gecko 的渲染跑在子进程（gpu / tab / rdd）里，默认**没有 JIT**，
+/// 跑在解释器模式 —— 慢到基本没法用。
+///
+/// **默认开启**：`gsh_bootstrap` 之后自动接管。
+/// 如果宿主自己已经实现了 JIT（比如还没迁移过来的 dsh），
+/// 用 gecko-shell 的 `legacy-no-gs-jit` 分支出的 embed-kit，
+/// 那个分支不含本段代码。
+///
+/// `gsh_enable_jit()` 保留为幂等入口，重复调用无副作用。
+@_cdecl("gsh_enable_jit")
+public func gsh_enable_jit() {
+    GSHJIT.enable()
+}
+
+private enum GSHJIT {
+
+    private static var enabled = false
+    private static let attached = NSMutableSet()
+
+    static func enable() {
+        guard !enabled else { return }
+        enabled = true
+        GSHLog("JIT: 已启用，监听子进程启动")
+        NotificationCenter.default.addObserver(
+            forName: Notification.Name("GeckoRuntime.ChildProcessDidStart"),
+            object: nil,
+            queue: nil
+        ) { note in
+            guard let num = note.userInfo?["pid"] as? NSNumber else {
+                GSHLog("JIT: 通知里没有 pid")
+                return
+            }
+            let type = (note.userInfo?["processType"] as? String) ?? "?"
+            attach(pid: num.int32Value, type: type)
+        }
+    }
+
+    private static func attach(pid: Int32, type: String) {
+        guard pid > 0 else { return }
+        GSHLog("JIT: 子进程 pid=\(pid) type=\(type)")
+
+        // 去重：同一个 pid 只 attach 一次。
+        // Gecko 会为 gpu/tab/rdd 各起一个子进程，页面重载还会再起；
+        // 同一个 pid 收到多次通知时重复 spawn helper 只会互相干扰。
+        objc_sync_enter(attached)
+        if attached.contains(NSNumber(value: pid)) {
+            objc_sync_exit(attached)
+            GSHLog("JIT: pid=\(pid) 已开过，跳过")
+            return
+        }
+        attached.add(NSNumber(value: pid))
+        objc_sync_exit(attached)
+
+        // 探活：通知到处理之间子进程可能已经退出
+        if kill(pid, 0) != 0 {
+            GSHLog("JIT: ✗ pid=\(pid) 已不存在，跳过")
+            return
+        }
+
+        guard let helper = helperPath() else {
+            GSHLog("JIT: ✗ 找不到 jb_ptrace_jit / ts_ptrace_jit —— 无法开 JIT")
+            return
+        }
+
+        let rc = spawnAsRoot(helper: helper, pid: pid)
+        if rc == 0 {
+            GSHLog("JIT: ✓ ptrace_jit 已启动 pid=\(pid)")
+        } else {
+            GSHLog("JIT: ✗ ptrace_jit 失败 rc=\(rc) (\(String(cString: strerror(rc)))) pid=\(pid)")
+        }
+    }
+
+    private static func helperPath() -> String? {
+        let bundle = Bundle.main.bundlePath
+        for name in ["jb_ptrace_jit", "ts_ptrace_jit"] {
+            let p = (bundle as NSString).appendingPathComponent(name)
+            if FileManager.default.isExecutableFileAtPath(p) { return p }
+        }
+        return nil
+    }
+
+    /// 以 root 身份 spawn（persona 覆盖）。
+    /// POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE 的值是 1，不是 0x40000000。
+    private static func spawnAsRoot(helper: String, pid: Int32) -> Int32 {
+        var attr: posix_spawnattr_t?
+        guard posix_spawnattr_init(&attr) == 0 else { return -1 }
+        defer { posix_spawnattr_destroy(&attr) }
+
+        _ = gsh_spawnattr_set_persona_np(&attr, 99, 1)
+        _ = gsh_spawnattr_set_persona_uid_np(&attr, 0)
+        _ = gsh_spawnattr_set_persona_gid_np(&attr, 0)
+
+        var argv: [UnsafeMutablePointer<CChar>?] = [
+            strdup(helper),
+            strdup(String(pid)),
+            nil,
+        ]
+        defer { for a in argv where a != nil { free(a) } }
+
+        var child: pid_t = 0
+        let err = posix_spawn(&child, helper, nil, &attr, &argv, nil)
+        if err != 0 { return err }
+
+        var status: Int32 = 0
+        waitpid(child, &status, 0)
+        if WIFEXITED(status) { return WEXITSTATUS(status) }
+        if WIFSIGNALED(status) { return 128 + WTERMSIG(status) }
+        return 0
+    }
+}
+
 // MARK: - ObjC 可见的入口类
 
 @objc(GSHShell)
@@ -94,6 +227,9 @@ public final class GSHShell: NSObject {
         }
         bootstrapped = true
         GSHLog("GeckoRuntime.main 开始，版本 %@", GeckoRuntime.version)
+        // JIT 默认开启：引擎子进程没有 JIT 会慢到不可用。
+        // 必须先于 main 注册监听，否则会漏掉第一批子进程通知。
+        GSHJIT.enable()
         GeckoRuntime.main(argc: argc, argv: argv)
         GSHLog("⚠ GeckoRuntime.main 返回了（正常情况下不该返回）")
     }

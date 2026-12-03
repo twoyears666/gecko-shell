@@ -152,7 +152,26 @@ pluginkit -a "/var/jb/Applications/YourApp.app/PlugIns/Reynard Helper.appex"
 Gecko 的渲染跑在子进程里（`gpu` / `tab` / `rdd`）。这些子进程**默认没有 JIT**，
 跑在解释器模式，慢到基本没法用。
 
-### 4.1 机制
+### 4.0 最简接法（推荐）
+
+框架已经内置了 JIT attach，宿主只要在 `bootstrap` 之后调一次：
+
+```objc
+void (*enableJIT)(void) = dlsym(handle, "gsh_enable_jit");
+if (enableJIT) enableJIT();
+```
+
+**默认是关闭的** —— 这样已经在宿主侧自己实现 JIT 的 App 不会被重复
+attach 干扰，可以按自己的节奏切换。
+
+开启后框架会自动：
+- 监听 `GeckoRuntime.ChildProcessDidStart`
+- 按 `userInfo["pid"]` 逐个 attach（**pid 是动态的，每次都不同**）
+- 同一个 pid 只 attach 一次（去重）
+- attach 前 `kill(pid, 0)` 探活，已退出就跳过
+- 日志写 `gecko.log`
+
+### 4.1 机制（自己实现时参考）
 
 1. 宿主把 `jb_ptrace_jit`（或 `ts_ptrace_jit`）放进 App bundle，用
    `platform-application` + `no-sandbox` 的 entitlements 签名。
@@ -172,7 +191,7 @@ waitpid(helperPid, &status, 0);
 
 `POSIX_SPAWN_PERSONA_FLAGS_OVERRIDE` 的值是 **1**（不是 0x40000000）。
 
-### 4.2 两个必须做的检查
+### 4.2 两个必须做的检查（框架已内置）
 
 ```objc
 // 1) 去重：同一个 pid 只 attach 一次。
