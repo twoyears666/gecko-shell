@@ -1,5 +1,20 @@
 # Changelog
 
+## [embed-kit-legacy] - 2026-12-03
+
+## Verified changes since embed-kit
+
+- feat: JIT attach 默认开启（框架该有的行为）+ legacy 分支机制 ([`451302f2`](https://github.com/twoyears666/gecko-shell/commit/451302f27fa42b6992baac1d26ac3e5f8b3fb8f3); `.github/workflows/build-dsh.yml`, `browser/GeckoShell/GSHShell.swift`, `docs/EMBEDDING.md`)
+- docs: 补嵌入指南 + 自动安装工具（把踩过的坑固化下来） ([`15da435f`](https://github.com/twoyears666/gecko-shell/commit/15da435f52e6bca71357ac52f4802fd4577ad410); `docs/EMBEDDING.md`, `tools/embed/install-into-app.sh`)
+- fix: 等真实尺寸再建 GeckoView + 按屏幕 scale 渲染（修糊 + 台前调度） ([`6e69b8de`](https://github.com/twoyears666/gecko-shell/commit/6e69b8dee21c0039674ead96ac69c840f7174315); `browser/GeckoShell/GSHShell.swift`)
+- fix: FileHandle 用了 iOS 13.4+ API，部署目标是 13.0 ([`0d61eefd`](https://github.com/twoyears666/gecko-shell/commit/0d61eefd1a9f496a5b0e023de51d332ace21176b); `browser/GeckoShell/GSHShell.swift`)
+- feat: GeckoShell 加完整渲染日志 + delegate，定位白屏 ([`ca876b1e`](https://github.com/twoyears666/gecko-shell/commit/ca876b1e924cc7510ea3746d1961322b039ed37a); `browser/GeckoShell/GSHShell.swift`)
+- fix: GeckoShell 编译要带 bridging header 和 include 路径 ([`16ddb50d`](https://github.com/twoyears666/gecko-shell/commit/16ddb50deee061426df6e7c0b5dc3a4240bb3cc3); `.github/workflows/build.yml`)
+- fix: swiftc 不认 -miphoneos-version-min（-target 已含最低版本） ([`beb9e41e`](https://github.com/twoyears666/gecko-shell/commit/beb9e41e0567d15bb1f8f4a9a957a8a57eb23f5b); `.github/workflows/build.yml`)
+- feat: embed-kit 里带上 GeckoShell.framework（解决 Swift 模块版本不兼容） ([`913d011b`](https://github.com/twoyears666/gecko-shell/commit/913d011b8489c8a36bd731cb843a24051c654783); `.github/workflows/build.yml`, `browser/GeckoShell/GSHShell.swift`, `browser/GeckoShell/GeckoShell-Info.plist`)
+
+[Inspect exact code changes](https://github.com/twoyears666/gecko-shell/compare/embed-kit...embed-kit-legacy)
+
 ## [embed-kit] - 2026-12-02
 
 ## Verified changes since project start
