@@ -226,12 +226,53 @@ public final class GSHShell: NSObject {
             return
         }
         bootstrapped = true
+
+        // Gecko 需要可写的 profile 目录（localStorage / IndexedDB /
+        // cookies / 缓存全在里面）。Reynard 的 main.swift 里设了这两个，
+        // 我们一开始漏了 —— 结果是前端卡在初始化、插件加载不出来。
+        setupProfileDirectory()
+
         GSHLog("GeckoRuntime.main 开始，版本 %@", GeckoRuntime.version)
         // JIT 默认开启：引擎子进程没有 JIT 会慢到不可用。
         // 必须先于 main 注册监听，否则会漏掉第一批子进程通知。
         GSHJIT.enable()
         GeckoRuntime.main(argc: argc, argv: argv)
         GSHLog("⚠ GeckoRuntime.main 返回了（正常情况下不该返回）")
+    }
+
+    /// 设置 Gecko 的 profile 目录（MOZ_APP_DATA / MOZ_LOCAL_APP_DATA）。
+    ///
+    /// 优先用宿主约定的数据目录；拿不到就退到 Caches。
+    /// 目录必须存在且可写，否则 Gecko 的存储子系统会静默失败。
+    private static func setupProfileDirectory() {
+        let fm = FileManager.default
+        var base: String?
+
+        // 宿主约定（dsh 用这个）
+        let hostData = "/var/mobile/Media/deepseek-harness"
+        if fm.fileExists(atPath: hostData) {
+            base = (hostData as NSString).appendingPathComponent("gecko-profile")
+        } else if let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            base = caches.appendingPathComponent("gecko-profile", isDirectory: true).path
+        }
+
+        guard let dir = base else {
+            GSHLog("⚠ 找不到可写的 profile 目录，Gecko 存储可能不可用")
+            return
+        }
+        do {
+            try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        } catch {
+            GSHLog("⚠ 创建 profile 目录失败: \(error.localizedDescription)")
+            return
+        }
+        guard fm.isWritableFile(atPath: dir) else {
+            GSHLog("⚠ profile 目录不可写: \(dir)")
+            return
+        }
+        setenv("MOZ_APP_DATA", dir, 1)
+        setenv("MOZ_LOCAL_APP_DATA", dir, 1)
+        GSHLog("profile 目录: \(dir)")
     }
 
     /// 创建一个全屏的 Gecko 视图控制器。
@@ -249,6 +290,8 @@ final class GSHShellViewController: UIViewController {
     private let urlString: String
     private var session: GeckoSession?
     private var didLoad = false
+    private var loadAttempts = 0
+    private let maxLoadAttempts = 3
 
     init(urlString: String) {
         self.urlString = urlString
@@ -363,8 +406,25 @@ extension GSHShellViewController: ProgressDelegate {
 
     func onPageStop(session: GeckoSession, success: Bool) {
         GSHLog("onPageStop: success=%@", success ? "是" : "否")
-        if !success {
-            GSHLog("✗ 页面加载失败 —— 检查 URL / token / 内核是否在跑")
+        if success {
+            loadAttempts = 0
+            return
+        }
+
+        // 第一次 load 经常失败：Gecko 的 tab 子进程还没起来、
+        // 或者会话刚 open 完还没就绪（日志里能看到先加载 about:blank）。
+        // 不主动重试的话要等 Gecko 自己重试 —— 实测白等 25 秒。
+        guard loadAttempts < maxLoadAttempts else {
+            GSHLog("✗ 已重试 %d 次仍失败 —— 检查 URL / token / 内核", loadAttempts)
+            return
+        }
+        loadAttempts += 1
+        let delay = Double(loadAttempts) * 2.0
+        GSHLog("→ %.0f 秒后重试加载（第 %d 次）", delay, loadAttempts)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self = self, let s = self.session else { return }
+            GSHLog("→ 重试 load")
+            s.load(self.urlString)
         }
     }
 
