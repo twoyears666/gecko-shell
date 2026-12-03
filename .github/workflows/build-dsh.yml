@@ -4,7 +4,10 @@ name: Build gecko-shell (Gecko rendering framework)
 # 用 workflow_dispatch 触发可以绕过（CI 里 event_name == workflow_dispatch）。
 on:
   push:
-    branches: [main]
+    # legacy-no-gs-jit 是给还没迁移 JIT 的宿主（当前是 dsh）用的临时分支，
+    # 它不含框架侧的 JIT attach，产物发到 embed-kit-legacy。
+    # 迁移完成后删掉这个分支。
+    branches: [main, legacy-no-gs-jit]
     # 只监听会影响构建的文件。workflow 自身的改动不触发，
     # 否则加 auto-retry 这次 push 会启动一个多余构建。
     paths:
@@ -62,11 +65,25 @@ jobs:
           ls -la kit
           unzip -l kit/embed-kit.zip | head -30
 
-      - name: "Publish to release (tag: embed-kit)"
+      # 分支决定发到哪个 tag：
+      #   main              → embed-kit          （含框架侧 JIT）
+      #   legacy-no-gs-jit  → embed-kit-legacy   （不含，给还没迁移的宿主）
+      - name: 决定 release tag
+        id: tag
+        run: |
+          if [ "${{ github.ref_name }}" = "legacy-no-gs-jit" ]; then
+            echo "tag=embed-kit-legacy" >> "$GITHUB_OUTPUT"
+            echo "name=gecko-shell embed kit (legacy, no framework JIT)" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=embed-kit" >> "$GITHUB_OUTPUT"
+            echo "name=gecko-shell embed kit" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: "Publish to release"
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: embed-kit
-          name: gecko-shell embed kit
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: ${{ steps.tag.outputs.name }}
           body: |
             Gecko 渲染层嵌入包，供 dsh-ios 的 deb App 内嵌使用。
 
