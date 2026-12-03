@@ -126,56 +126,71 @@ final class GSHShellViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
-        GSHLog("viewDidLoad 开始")
-
-        // GeckoSession 的 open() 内部会同步创建 window，
-        // 所以紧接着 engineView 就可以拿到了。
-        let s = GeckoSession()
-        GSHLog("GeckoSession 已创建，准备 open()")
-        s.open()
-        GSHLog("open() 完成，isOpen=%@", s.isOpen() ? "是" : "否")
-
-        s.setActive(true)
-        s.setFocused(true)
-        s.progressDelegate = self
-        s.contentDelegate = self
-        session = s
-
-        guard let engineView = s.engineView else {
-            GSHLog("✗✗ engineView 为空 —— 无法挂载渲染视图")
-            return
-        }
-        GSHLog("拿到 engineView: \(engineView)")
-        engineView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(engineView)
-        NSLayoutConstraint.activate([
-            engineView.topAnchor.constraint(equalTo: view.topAnchor),
-            engineView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-            engineView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            engineView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-        ])
-        GSHLog("engineView 已挂到视图层级")
+        GSHLog("viewDidLoad 开始（此时还没有窗口，不能建 GeckoView）")
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        GSHLog("viewDidAppear: bounds=\(view.bounds) inWindow=\(view.window != nil ? "是" : "否")")
+        guard let win = view.window else {
+            GSHLog("✗ viewDidAppear 时还没有 window，稍后重试")
+            return
+        }
+        let sc = win.screen.scale
+        GSHLog("viewDidAppear: bounds=\(view.bounds) scale=\(sc)")
+
+        if session == nil {
+            // 等到视图真正上屏、尺寸确定后再建 session ——
+            // 在 viewDidLoad 里建的话 engineView 尺寸是 0，
+            // Gecko 会按一个很小的表面渲染再被拉伸，看起来就糊。
+            let s = GeckoSession()
+            GSHLog("GeckoSession 已创建，准备 open()")
+            s.open()
+            GSHLog("open() 完成，isOpen=\(s.isOpen() ? "是" : "否")")
+            s.setActive(true)
+            s.setFocused(true)
+            s.progressDelegate = self
+            s.contentDelegate = self
+            session = s
+
+            guard let engineView = s.engineView else {
+                GSHLog("✗✗ engineView 为空 —— 无法挂载渲染视图")
+                return
+            }
+            // 按屏幕真实像素渲染，否则会被系统拉伸导致发虚
+            engineView.contentScaleFactor = sc
+            engineView.layer.contentsScale = sc
+            engineView.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(engineView)
+            NSLayoutConstraint.activate([
+                engineView.topAnchor.constraint(equalTo: view.topAnchor),
+                engineView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+                engineView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+                engineView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            ])
+            GSHLog("engineView 已挂上，frame=\(engineView.frame) scale=\(engineView.contentScaleFactor)")
+        }
 
         session?.setActive(true)
         session?.setFocused(true)
 
-        // 必须等视图真正进窗口后再 load ——
-        // 在 viewDidLoad 里 load 时 engineView 还没上屏，
-        // Gecko 可能因为尺寸为 0 而不绘制。
         guard !didLoad else { return }
         didLoad = true
-        GSHLog("调用 load(%@)", urlString)
+        GSHLog("调用 load(\(urlString))")
         session?.load(urlString)
         GSHLog("load 已发出")
+    }
 
-        if let ev = session?.engineView {
-            GSHLog("此时 engineView.frame=\(ev.frame)")
+    /// 台前调度 / 分屏 / 旋转时窗口尺寸会变，这里保持渲染精度跟着走。
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let ev = session?.engineView else { return }
+        let sc = view.window?.screen.scale ?? UIScreen.main.scale
+        if ev.contentScaleFactor != sc {
+            ev.contentScaleFactor = sc
+            ev.layer.contentsScale = sc
+            GSHLog("尺寸变化 → 更新 scale=\(sc)")
         }
+        GSHLog("layout: view=\(view.bounds) engine=\(ev.frame)")
     }
 
     override func viewWillDisappear(_ animated: Bool) {
