@@ -4,7 +4,7 @@
 //
 //  用途：把 Gecko（GeckoView.framework + Reynard Helper.appex）以
 //  framework 的形式嵌进 dsh 的 deb App，让 dsh 自己就能渲染 Web UI，
-//  不需要另外装一个 TrollStore App 再通过 URL scheme 通信。
+//  不需要另外装一个 TrollRock App 再通过 URL scheme 通信。
 //
 //  对外只暴露两个入口：
 //    · gsh_bootstrap(argc, argv)   —— 在 main() 里调一次，初始化 Gecko 主进程
@@ -17,9 +17,43 @@
 //      UIViewController *vc = [c performSelector:@selector(makeViewControllerWithURL:)
 //                                     withObject:urlString];
 //
+//  ⚠ 日志：本文件在 framework 里，用不了 App 的 DSHAppendLog，
+//  所以直接写文件 /var/mobile/Media/deepseek-harness/logs/gecko.log。
+//  这个文件是排查渲染问题的唯一窗口 —— 一定要保留。
+//
 
 import UIKit
 import GeckoView
+
+// MARK: - 文件日志
+
+private let kGeckoLogPath = "/var/mobile/Media/deepseek-harness/logs/gecko.log"
+
+private let kGeckoTimeFormatter: DateFormatter = {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss.SSS"
+    return f
+}()
+
+func GSHLog(_ fmt: String, _ args: CVarArg...) {
+    let msg = String(format: fmt, arguments: args)
+    let line = "\(kGeckoTimeFormatter.string(from: Date())) \(msg)\n"
+    NSLog("[gecko-shell] %@", msg)
+    guard let data = line.data(using: .utf8) else { return }
+    let fm = FileManager.default
+    if !fm.fileExists(atPath: kGeckoLogPath) {
+        try? fm.createDirectory(
+            atPath: (kGeckoLogPath as NSString).deletingLastPathComponent,
+            withIntermediateDirectories: true)
+        try? data.write(to: URL(fileURLWithPath: kGeckoLogPath))
+        return
+    }
+    if let fh = FileHandle(forWritingAtPath: kGeckoLogPath) {
+        defer { try? fh.close() }
+        try? fh.seekToEnd()
+        try? fh.write(contentsOf: data)
+    }
+}
 
 // MARK: - C 入口（ObjC 用 dlsym 拿，避免链接期依赖）
 
@@ -52,17 +86,21 @@ public final class GSHShell: NSObject {
     /// 只初始化一次。重复调用是安全的。
     @objc public static func bootstrapOnce(argc: Int32,
                                            argv: UnsafeMutablePointer<UnsafeMutablePointer<CChar>?>) {
-        guard !bootstrapped else { return }
+        guard !bootstrapped else {
+            GSHLog("bootstrapOnce 重复调用，忽略")
+            return
+        }
         bootstrapped = true
-        NSLog("[gecko-shell] GeckoRuntime.main 开始，版本 %@", GeckoRuntime.version)
+        GSHLog("GeckoRuntime.main 开始，版本 %@", GeckoRuntime.version)
         GeckoRuntime.main(argc: argc, argv: argv)
-        NSLog("[gecko-shell] GeckoRuntime.main 返回")
+        GSHLog("⚠ GeckoRuntime.main 返回了（正常情况下不该返回）")
     }
 
     /// 创建一个全屏的 Gecko 视图控制器。
     @objc(makeViewControllerWithURL:)
     public static func makeViewController(url: String) -> UIViewController {
-        GSHShellViewController(urlString: url)
+        GSHLog("makeViewControllerWithURL: %@", url)
+        return GSHShellViewController(urlString: url)
     }
 }
 
@@ -72,6 +110,7 @@ final class GSHShellViewController: UIViewController {
 
     private let urlString: String
     private var session: GeckoSession?
+    private var didLoad = false
 
     init(urlString: String) {
         self.urlString = urlString
@@ -85,19 +124,26 @@ final class GSHShellViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        GSHLog("viewDidLoad 开始")
 
         // GeckoSession 的 open() 内部会同步创建 window，
         // 所以紧接着 engineView 就可以拿到了。
         let s = GeckoSession()
+        GSHLog("GeckoSession 已创建，准备 open()")
         s.open()
+        GSHLog("open() 完成，isOpen=%@", s.isOpen() ? "是" : "否")
+
         s.setActive(true)
         s.setFocused(true)
+        s.progressDelegate = self
+        s.contentDelegate = self
         session = s
 
         guard let engineView = s.engineView else {
-            NSLog("[gecko-shell] engineView 为空，无法挂载")
+            GSHLog("✗✗ engineView 为空 —— 无法挂载渲染视图")
             return
         }
+        GSHLog("拿到 engineView: \(engineView)")
         engineView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(engineView)
         NSLayoutConstraint.activate([
@@ -106,15 +152,28 @@ final class GSHShellViewController: UIViewController {
             engineView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             engineView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-
-        NSLog("[gecko-shell] 加载 %@", urlString)
-        s.load(urlString)
+        GSHLog("engineView 已挂到视图层级")
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        GSHLog("viewDidAppear: bounds=\(view.bounds) inWindow=\(view.window != nil ? "是" : "否")")
+
         session?.setActive(true)
         session?.setFocused(true)
+
+        // 必须等视图真正进窗口后再 load ——
+        // 在 viewDidLoad 里 load 时 engineView 还没上屏，
+        // Gecko 可能因为尺寸为 0 而不绘制。
+        guard !didLoad else { return }
+        didLoad = true
+        GSHLog("调用 load(%@)", urlString)
+        session?.load(urlString)
+        GSHLog("load 已发出")
+
+        if let ev = session?.engineView {
+            GSHLog("此时 engineView.frame=\(ev.frame)")
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -126,4 +185,72 @@ final class GSHShellViewController: UIViewController {
     // 全屏：不要状态栏，也不要把系统手势挤进来
     override var prefersStatusBarHidden: Bool { true }
     override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+}
+
+// MARK: - 渲染进度 / 内容回调
+//
+// 这些是判断「页面到底有没有画出来」的唯一依据：
+//   onPageStart   → 开始加载
+//   onPageStop    → 加载结束（success 区分成败）
+//   onFirstComposite / onFirstContentfulPaint → **真的画出来了**
+//   onCrash / onKill → 渲染进程挂了
+
+extension GSHShellViewController: ProgressDelegate {
+
+    func onPageStart(session: GeckoSession, url: String) {
+        GSHLog("onPageStart: %@", url)
+    }
+
+    func onProgressChange(session: GeckoSession, progress: Int) {
+        // 进度变化很频繁，只记整十
+        if progress % 25 == 0 {
+            GSHLog("onProgress: %d%%", progress)
+        }
+    }
+
+    func onPageStop(session: GeckoSession, success: Bool) {
+        GSHLog("onPageStop: success=%@", success ? "是" : "否")
+        if !success {
+            GSHLog("✗ 页面加载失败 —— 检查 URL / token / 内核是否在跑")
+        }
+    }
+
+    func onSessionStateChange(session: GeckoSession, sessionState: GeckoSessionState) {
+        GSHLog("onSessionStateChange")
+    }
+}
+
+extension GSHShellViewController: ContentDelegate {
+
+    func onFirstComposite(session: GeckoSession) {
+        GSHLog("✓✓ onFirstComposite —— 第一帧已经合成（画面应该出来了）")
+    }
+
+    func onFirstContentfulPaint(session: GeckoSession) {
+        GSHLog("✓✓ onFirstContentfulPaint —— 首屏内容已绘制")
+    }
+
+    func onPaintStatusReset(session: GeckoSession) {
+        GSHLog("onPaintStatusReset")
+    }
+
+    func onTitleChange(session: GeckoSession, title: String) {
+        GSHLog("onTitleChange: %@", title)
+    }
+
+    func onPageBackgroundColorChange(session: GeckoSession, color: UIColor) {
+        GSHLog("onPageBackgroundColorChange: \(color)")
+    }
+
+    func onCrash(session: GeckoSession) {
+        GSHLog("✗✗ onCrash —— 渲染进程崩溃")
+    }
+
+    func onKill(session: GeckoSession) {
+        GSHLog("✗✗ onKill —— 渲染进程被杀")
+    }
+
+    func onFullScreen(session: GeckoSession, fullScreen: Bool) {
+        GSHLog("onFullScreen: %@", fullScreen ? "是" : "否")
+    }
 }
