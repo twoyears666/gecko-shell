@@ -48,10 +48,12 @@ func GSHLog(_ fmt: String, _ args: CVarArg...) {
         try? data.write(to: URL(fileURLWithPath: kGeckoLogPath))
         return
     }
+    // 用 iOS 13.0 就有的老 API：seekToEnd()/write(contentsOf:)/close()
+    // 都是 13.4+，在 13.0 部署目标下会编译失败。
     if let fh = FileHandle(forWritingAtPath: kGeckoLogPath) {
-        defer { try? fh.close() }
-        try? fh.seekToEnd()
-        try? fh.write(contentsOf: data)
+        fh.seekToEndOfFile()
+        fh.write(data)
+        fh.closeFile()
     }
 }
 
