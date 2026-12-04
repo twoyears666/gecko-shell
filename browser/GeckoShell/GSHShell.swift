@@ -245,9 +245,13 @@ final class GSHShellViewController: UIViewController {
         session?.setFocused(false)
     }
 
-    // 全屏：不要状态栏，也不要把系统手势挤进来
-    override var prefersStatusBarHidden: Bool { true }
-    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .all }
+    // 状态栏要保留 —— 用户需要看到时间和电量。
+    // 之前返回 true 把状态栏藏了，全屏下完全看不到系统信息。
+    override var prefersStatusBarHidden: Bool { false }
+    // 背景是深色，状态栏用浅色文字
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    // 底部系统手势区仍让给内容，避免误触
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge { .bottom }
 }
 
 // MARK: - 渲染进度 / 内容回调
