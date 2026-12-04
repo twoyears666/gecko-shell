@@ -276,6 +276,19 @@ You can also help translate Reynard into more languages, or support the time I s
 <a href="https://buymeacoffee.com/hnimnot"><img height="40" src="https://github.com/user-attachments/assets/ea72836b-3d60-4ffc-be93-d62d5df51047" /></a>
 
 ## Acknowledgements
+
+本仓库是 [Reynard](https://github.com/minh-ton/reynard-browser) 的 fork。
+把 Gecko 搬上 iOS 这件最难的事是 Reynard 做的 —— 引擎集成、app extension
+进程模型、JIT 附着、patches 目录里那几百个 Firefox 改动，都来自上游。
+我们只在其上加了「可嵌入」这一层（GeckoShell.framework + embed-kit）。
+
+- [minh-ton/reynard-browser](https://github.com/minh-ton/reynard-browser)：本仓库的上游
+- [Mozilla Firefox](https://github.com/mozilla-firefox/firefox)：Gecko 引擎本体
+- [dsh-ios](https://github.com/twoyears666/dsh-ios)：促使这个仓库诞生的项目 ——
+  它的宿主 App 需要一条不依赖 WebKit 的渲染路径
+
+以下为上游 Reynard 原有的致谢，一并保留：
+
 - [LiveContainer](https://github.com/LiveContainer/LiveContainer): app extension handling and NSExtension usage.
 - [StikDebug](https://github.com/StephenDev0/StikDebug) and [idevice](https://github.com/jkcoxson/idevice): pairing-based JIT enablement support.
 - [TrollStore](https://github.com/opa334/TrollStore): spawning a binary as root and JIT enablement.
