@@ -1,14 +1,88 @@
-<img width="100" height="100" src="https://github.com/user-attachments/assets/1c42dda2-b778-4342-9f94-8f852c3ad652" />
+# gecko-shell
 
-# Reynard Browser
+把 Gecko 打包成**可嵌入的渲染层**，给越狱 iOS 上的第三方 App 用。
 
-Reynard is a **Gecko-based** web browser for iOS 13+.
+iOS 上的 App 只能用 WebKit。手签的越狱 App 连 WebKit 都起不来
+（WebContent XPC 报 `Invalid connection identifier`，跟 entitlements 无关），
+于是需要一条完全绕开 WebKit 的渲染路径 —— 这就是本仓库的用途。
 
-Unlike other browsers on iOS that are forced to use Apple's **WebKit** engine (including Safari and all third-party browsers), Reynard uses **Gecko**. This is the same engine that powers the Firefox browser on desktop and Android devices.
+产物是一个 `embed-kit.zip`，宿主 App 把它解进自己的 bundle 就能用 Gecko 渲染网页：
 
-Besides providing an **alternative, up-to-date browser engine**[^1], Reynard supports Firefox add-ons, including more capable ad-blocking extensions, along with privacy features such as Enhanced Tracking Protection and DNS over HTTPS.
+```
+embed-kit/
+  Frameworks/
+    GeckoView.framework/    API 层（含 .swiftmodule）
+    GeckoShell.framework/   本仓库的封装层（GSHShell）
+    XUL                     引擎主体（约 220MB）
+    lib*.dylib              9 个依赖
+  PlugIns/
+    Reynard Helper.appex    引擎渲染进程
+```
 
-[^1]: This is particularly useful on older iOS versions. Because WebKit is bundled with the OS, devices that no longer receive iOS updates are also stuck with an older browser engine, which can cause modern websites to break or render incorrectly.
+## 怎么用
+
+**1. 接入**
+
+```sh
+tools/embed/install-into-app.sh <embed-kit 目录> <你的 .app>
+```
+
+一条命令完成「拷贝 → 改 appex bundle id → 补可执行位 → ldid 签名 → 自检」。
+顺序不能颠倒（改 Info.plist 会让签名失效）。
+
+**2. 代码**
+
+```objc
+// main() 里，UIApplicationMain 之前，只调一次
+gsh_bootstrap(argc, argv);   // 不返回：内部 XRE_main 接管了 App 生命周期
+
+// 之后由 SceneDelegate 建窗口
+Class c = NSClassFromString(@"GSHShell");
+UIViewController *vc = [c performSelector:@selector(makeViewControllerWithURL:)
+                               withObject:urlString];
+```
+
+界面必须由 **SceneDelegate** 提供 —— Gecko 的 app shell 会自己调
+`UIApplicationMain(..., @"AppShellDelegate")`，用它的 delegate。用 AppDelegate
+建窗口的话 App 会在 13 秒后被看门狗杀掉。
+
+**3. 设备上注册扩展**
+
+```sh
+pluginkit -a "/path/to/YourApp.app/PlugIns/Reynard Helper.appex"
+```
+
+## 完整契约
+
+上面三步只是骨架。**少任何一条都会白屏，而且不会有任何错误提示** ——
+bundle id 前缀、可执行位、签名顺序、pluginkit、entitlements、本地化声明、
+JIT 接入、尺寸与清晰度，逐条写在 **[docs/EMBEDDING.md](docs/EMBEDDING.md)**，
+每条都标了「症状」，方便对照排查。
+
+## 分支
+
+| 分支 | 产物 | 说明 |
+|---|---|---|
+| `main` | `embed-kit` | 框架自带 JIT attach（`gsh_enable_jit()`，默认开启） |
+| `legacy-no-gs-jit` | `embed-kit-legacy` | 不含框架 JIT，给还在宿主侧自己实现 JIT 的 App 过渡用 |
+
+宿主已经自己管 JIT 的话先从 `embed-kit-legacy` 接，稳定后再切到 `embed-kit`
+并删掉自己那份 JIT 代码。
+
+## 构建
+
+CI 产出（`.github/workflows/build-dsh.yml`）。Gecko 本体约 3.5 小时
+（含 2.5 小时的 LTO 链接，无法缓存），但链接产物会进 actions cache，
+之后命中缓存约 15 分钟。
+
+本地构建见下方上游文档的 Building 一节。
+
+---
+
+以下为上游 [Reynard](https://github.com/minh-ton/reynard-browser) 的原始 README，
+本仓库是它的 fork，保留以说明来源与构建方式。
+
+---
 
 ## Installation
 
