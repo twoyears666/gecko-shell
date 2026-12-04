@@ -77,6 +77,33 @@ pluginkit -a "/path/to/YourApp.app/PlugIns/Reynard Helper.appex"
 - dpkg / 手动拷贝安装的 App，系统不会自动扫描扩展。
 - 有时要重启 SpringBoard 才生效。
 
+### 2.4b 宿主必须声明本地化，否则 Gecko 报 en-US
+
+Gecko 的 `navigator.languages` 来自 **app bundle 的本地化声明**。
+不声明的话它一律报 `en-US`，于是：
+
+- 网页里的 `navigator.language` 是 `en-US`
+- 任何按浏览器语言判断语种的逻辑（包括 dsh 的 locale 插件）都会走英文
+- 用户在系统里设了中文，界面还是英文
+
+宿主 `Info.plist` 里必须有：
+
+```xml
+<key>CFBundleDevelopmentRegion</key>
+<string>zh-Hans</string>
+<key>CFBundleLocalizations</key>
+<array>
+    <string>zh-Hans</string><string>zh-Hant</string>
+    <string>en</string><string>ja</string><string>es</string>
+    <string>fr</string><string>de</string><string>ru</string>
+    <string>pt</string>
+</array>
+```
+
+- **症状**：系统是中文，界面却是英文。
+- 声明之后 `navigator.languages` 会跟随系统语言列表（按偏好排序）。
+- `CFBundleDevelopmentRegion` 决定「系统语言不在列表里」时的兜底。
+
 ### 2.5 宿主要带这些 entitlement
 
 ```xml
