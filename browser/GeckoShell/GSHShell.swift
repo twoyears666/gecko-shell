@@ -195,6 +195,7 @@ final class GSHShellViewController: UIViewController {
             s.setFocused(true)
             s.progressDelegate = self
             s.contentDelegate = self
+            s.promptDelegate = self
             session = s
 
             guard let engineView = s.engineView else {
@@ -338,5 +339,156 @@ extension GSHShellViewController: ContentDelegate {
 
     func onFullScreen(session: GeckoSession, fullScreen: Bool) {
         GSHLog("onFullScreen: %@", fullScreen ? "是" : "否")
+    }
+}
+
+
+// MARK: - 工作区目录选择
+//
+// 前端的 __DSH_DIRECTORY_PICKER__ 用 window.prompt() 要一个路径。
+// GeckoView 会把 prompt 路由到 PromptDelegate，我们就在这里
+// 弹原生选择器，而不是让用户对着一个输入框敲路径。
+
+extension GSHShellViewController: PromptDelegate {
+
+    @MainActor
+    func onPrompt(session: GeckoSession, request: PromptRequest) async -> PromptResponse? {
+        guard let text = request as? TextPromptRequest else {
+            return nil   // 其它类型交给默认处理
+        }
+        GSHLog("onPrompt: title=%@ msg=%@ value=%@", text.title, text.message, text.value)
+
+        // 只接管工作区路径这一种。判据用前端 shim 里写死的提示文字。
+        let isWorkspace = text.message.contains("工作区")
+            || text.message.lowercased().contains("workspace")
+        guard isWorkspace else { return nil }
+
+        guard let picked = await GSHWorkspacePicker.present(from: self,
+                                                             defaultPath: text.value) else {
+            GSHLog("工作区选择：取消")
+            return PromptResponse.text("")   // 空字符串 = 用户取消
+        }
+        GSHLog("工作区选择：%@", picked)
+        return PromptResponse.text(picked)
+    }
+}
+
+@MainActor
+enum GSHWorkspacePicker {
+
+    /// 返回用户选的目录绝对路径；取消返回 nil。
+    static func present(from vc: UIViewController,
+                        defaultPath: String) async -> String? {
+        let choice = await askLocation(from: vc)
+        switch choice {
+        case .cancel:
+            return nil
+        case .builtin:
+            return await createBuiltin(from: vc, defaultPath: defaultPath)
+        case .external:
+            // 外置目录（系统文件选择器）留到后面做。
+            // 这里先明确告诉用户，而不是静默失败。
+            await alert(from: vc, title: "暂不支持",
+                        message: "外置目录还在开发中，请先用内置目录。")
+            return nil
+        }
+    }
+
+    private enum Location { case builtin, external, cancel }
+
+    private static func askLocation(from vc: UIViewController) async -> Location {
+        await withCheckedContinuation { cont in
+            let sheet = UIAlertController(
+                title: "选择工作区位置",
+                message: "内置目录放在 Media 里，随 App 数据一起管理。",
+                preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: "内置目录（Media）", style: .default) { _ in
+                cont.resume(returning: .builtin)
+            })
+            sheet.addAction(UIAlertAction(title: "外置目录（文件选择器）", style: .default) { _ in
+                cont.resume(returning: .external)
+            })
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                cont.resume(returning: .cancel)
+            })
+            // iPad 上 actionSheet 必须给 popover 锚点，否则会崩
+            if let pop = sheet.popoverPresentationController {
+                pop.sourceView = vc.view
+                pop.sourceRect = CGRect(x: vc.view.bounds.midX,
+                                        y: vc.view.bounds.midY,
+                                        width: 0, height: 0)
+                pop.permittedArrowDirections = []
+            }
+            vc.present(sheet, animated: true)
+        }
+    }
+
+    /// 在 <dataRoot>/workspaces/<名字> 建目录并返回路径。
+    private static func createBuiltin(from vc: UIViewController,
+                                      defaultPath: String) async -> String? {
+        let root = "/var/mobile/Media/deepseek-harness/workspaces"
+        let base = (defaultPath as NSString).deletingLastPathComponent
+        let hint = base.hasSuffix("workspaces") ? base : root
+
+        let name = await askName(from: vc)
+        guard let raw = name else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        // 把路径分隔符和 .. 换掉，避免名字里带出目录跳转。
+        // 不用正则 —— Swift 的 Unicode 转义和 ICU 语法不一致，容易踩坑；
+        // 简单替换同样安全，而且不影响中文/空格。
+        var safe = trimmed
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "\\", with: "_")
+            .replacingOccurrences(of: "..", with: "_")
+        while safe.hasPrefix(".") { safe = "_" + safe.dropFirst() }
+        if safe.isEmpty { safe = "workspace" }
+
+        let full = (hint as NSString).appendingPathComponent(safe)
+
+        do {
+            try FileManager.default.createDirectory(atPath: full,
+                                                    withIntermediateDirectories: true)
+            GSHLog("已创建工作区目录: %@", full)
+            return full
+        } catch {
+            GSHLog("创建工作区目录失败: %@", error.localizedDescription)
+            await alert(from: vc, title: "创建失败",
+                        message: error.localizedDescription)
+            return nil
+        }
+    }
+
+    private static func askName(from vc: UIViewController) async -> String? {
+        await withCheckedContinuation { cont in
+            let box = UIAlertController(title: "新建工作区",
+                                        message: "给它起个名字",
+                                        preferredStyle: .alert)
+            box.addTextField { tf in
+                tf.placeholder = "例如 my-project"
+                tf.autocapitalizationType = .none
+                tf.autocorrectionType = .no
+            }
+            box.addAction(UIAlertAction(title: "创建", style: .default) { _ in
+                cont.resume(returning: box.textFields?.first?.text)
+            })
+            box.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                cont.resume(returning: nil)
+            })
+            vc.present(box, animated: true)
+        }
+    }
+
+    private static func alert(from vc: UIViewController,
+                              title: String, message: String) async {
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let a = UIAlertController(title: title, message: message,
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "好", style: .default) { _ in
+                cont.resume()
+            })
+            vc.present(a, animated: true)
+        }
     }
 }
