@@ -292,6 +292,8 @@ final class GSHShellViewController: UIViewController {
     private var didLoad = false
     private var loadAttempts = 0
     private let maxLoadAttempts = 3
+    /// 每次成功加载就 +1；挂起的重试用它判断是否已经过时。
+    private var loadGeneration = 0
 
     init(urlString: String) {
         self.urlString = urlString
@@ -408,6 +410,7 @@ extension GSHShellViewController: ProgressDelegate {
         GSHLog("onPageStop: success=%@", success ? "是" : "否")
         if success {
             loadAttempts = 0
+            loadGeneration += 1     // 让所有挂起的重试作废
             return
         }
 
@@ -420,9 +423,15 @@ extension GSHShellViewController: ProgressDelegate {
         }
         loadAttempts += 1
         let delay = Double(loadAttempts) * 2.0
+        let gen = loadGeneration
         GSHLog("→ %.0f 秒后重试加载（第 %d 次）", delay, loadAttempts)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
             guard let self = self, let s = self.session else { return }
+            // 这期间页面已经自己加载成功了 —— 不要再刷一次
+            guard gen == self.loadGeneration else {
+                GSHLog("→ 页面已加载成功，取消这次重试")
+                return
+            }
             GSHLog("→ 重试 load")
             s.load(self.urlString)
         }
