@@ -576,7 +576,7 @@ index e8f05ad59f6f..589903c02da7 100644
  
  bool TextInputHandler::InsertText(NSString* aText) {
    nsString str;
-@@ -57,6 +581,53 @@
+@@ -57,6 +581,60 @@
      return false;
    }
  
@@ -624,13 +624,20 @@ index e8f05ad59f6f..589903c02da7 100644
 +      currentKeyEvent->mCompositionDispatched = true;
 +    }
 +    ClearCompositionState();
++    // 提交后立刻同步一次真状态。mNativeTextInputState 是 UI 进程这边的
++    // 缓存，输入法在 insertText/unmarkText 返回后会立即查询光标位置；
++    // 不同步的话它拿到提交前的位置 —— 第一次输入后光标差一个字符，
++    // 第二次输入时缓存已更新所以之后正常。QueryNativeTextInput 是同步
++    // IPC，IPC 顺序保证提交消息先被内容进程处理，这里能拿到新状态。
++    InvalidateTextInputState();
++    SynchronizeTextInputState();
 +    return NS_SUCCEEDED(rv) && !Destroyed();
 +  }
 +
    if (str.Length() == 1) {
      char16_t charCode = str[0];
      if (charCode == 0x0a) {
-@@ -71,24 +642,154 @@
+@@ -71,24 +649,175 @@
      }
    }
  
@@ -643,6 +650,13 @@ index e8f05ad59f6f..589903c02da7 100644
 +  if (!event.mSucceeded) {
 +    MarkCurrentKeyEventFailed();
 +  }
++  // 提交后立刻同步一次真状态。mNativeTextInputState 是 UI 进程这边的
++  // 缓存，输入法在 insertText/unmarkText 返回后会立即查询光标位置；
++  // 不同步的话它拿到提交前的位置 —— 第一次输入后光标差一个字符，
++  // 第二次输入时缓存已更新所以之后正常。QueryNativeTextInput 是同步
++  // IPC，IPC 顺序保证提交消息先被内容进程处理，这里能拿到新状态。
++  InvalidateTextInputState();
++  SynchronizeTextInputState();
 +  return event.mSucceeded && !Destroyed();
 +}
 +
@@ -709,6 +723,13 @@ index e8f05ad59f6f..589903c02da7 100644
 +      currentKeyEvent->mCompositionDispatched = true;
 +    }
 +    ClearCompositionState();
++    // 提交后立刻同步一次真状态。mNativeTextInputState 是 UI 进程这边的
++    // 缓存，输入法在 insertText/unmarkText 返回后会立即查询光标位置；
++    // 不同步的话它拿到提交前的位置 —— 第一次输入后光标差一个字符，
++    // 第二次输入时缓存已更新所以之后正常。QueryNativeTextInput 是同步
++    // IPC，IPC 顺序保证提交消息先被内容进程处理，这里能拿到新状态。
++    InvalidateTextInputState();
++    SynchronizeTextInputState();
 +    return NS_SUCCEEDED(rv) && !Destroyed();
 +  }
 +
@@ -761,6 +782,13 @@ index e8f05ad59f6f..589903c02da7 100644
 +  }
 +
 +  ClearCompositionState();
++  // 提交后立刻同步一次真状态。mNativeTextInputState 是 UI 进程这边的
++  // 缓存，输入法在 insertText/unmarkText 返回后会立即查询光标位置；
++  // 不同步的话它拿到提交前的位置 —— 第一次输入后光标差一个字符，
++  // 第二次输入时缓存已更新所以之后正常。QueryNativeTextInput 是同步
++  // IPC，IPC 顺序保证提交消息先被内容进程处理，这里能拿到新状态。
++  InvalidateTextInputState();
++  SynchronizeTextInputState();
 +  if (NS_FAILED(rv) || Destroyed()) {
 +    return false;
 +  }
@@ -793,7 +821,7 @@ index e8f05ad59f6f..589903c02da7 100644
  }
  
  bool TextInputHandler::HandleCommand(Command aCommand) {
-@@ -100,32 +801,51 @@
+@@ -100,32 +829,51 @@
      return false;
    }
  
@@ -862,7 +890,7 @@ index e8f05ad59f6f..589903c02da7 100644
  }
  
  static uint32_t ComputeKeyModifiers(uint32_t aCharCode) {
-@@ -136,7 +856,8 @@ static uint32_t ComputeKeyModifiers(uint32_t aCharCode) {
+@@ -136,7 +884,8 @@ static uint32_t ComputeKeyModifiers(uint32_t aCharCode) {
  }
  
  static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
@@ -872,7 +900,7 @@ index e8f05ad59f6f..589903c02da7 100644
    aEvent.mKeyCode = aKeyCode;
    aEvent.mIsRepeat = false;
    aEvent.mKeyNameIndex = aKeyNameIndex;
-@@ -146,7 +867,7 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
+@@ -146,7 +895,7 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
    if (aEvent.mKeyNameIndex == KEY_NAME_INDEX_USE_STRING) {
      aEvent.mKeyValue = aCharCode;
    }
@@ -881,7 +909,7 @@ index e8f05ad59f6f..589903c02da7 100644
    aEvent.mLocation = eKeyLocationStandard;
    aEvent.mTimeStamp = TimeStamp::Now();
  }
-@@ -154,12 +875,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
+@@ -154,12 +903,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
  bool TextInputHandler::DispatchKeyDownEvent(uint32_t aKeyCode,
                                              KeyNameIndex aKeyNameIndex,
                                              char16_t aCharCode,
@@ -896,7 +924,7 @@ index e8f05ad59f6f..589903c02da7 100644
    nsresult rv = mDispatcher->BeginNativeInputTransaction();
    if (NS_FAILED(rv)) {
      NS_WARNING("BeginNativeInputTransaction is failed");
-@@ -171,12 +893,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
+@@ -171,12 +921,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
  bool TextInputHandler::DispatchKeyUpEvent(uint32_t aKeyCode,
                                            KeyNameIndex aKeyNameIndex,
                                            char16_t aCharCode,
@@ -911,7 +939,7 @@ index e8f05ad59f6f..589903c02da7 100644
    nsresult rv = mDispatcher->BeginNativeInputTransaction();
    if (NS_FAILED(rv)) {
      NS_WARNING("BeginNativeInputTransaction is failed");
-@@ -188,12 +911,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
+@@ -188,12 +939,13 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
  bool TextInputHandler::DispatchKeyPressEvent(uint32_t aKeyCode,
                                               KeyNameIndex aKeyNameIndex,
                                               char16_t aCharCode,
@@ -926,7 +954,7 @@ index e8f05ad59f6f..589903c02da7 100644
    nsresult rv = mDispatcher->BeginNativeInputTransaction();
    if (NS_FAILED(rv)) {
      NS_WARNING("BeginNativeInputTransaction is failed");
-@@ -205,34 +929,58 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
+@@ -205,34 +957,58 @@ static void InitKeyEvent(WidgetKeyboardEvent& aEvent, uint32_t aKeyCode,
  bool TextInputHandler::EmulateKeyboardEvent(uint32_t aKeyCode,
                                              KeyNameIndex aKeyNameIndex,
                                              char16_t aCharCode) {
