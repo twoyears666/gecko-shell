@@ -149,7 +149,7 @@ public final class GSHShell: NSObject {
 
 // MARK: - 全屏 Gecko 视图控制器
 
-final class GSHShellViewController: UIViewController {
+final class GSHShellViewController: UIViewController, NavigationDelegate {
 
     private let urlString: String
     private var session: GeckoSession?
@@ -196,6 +196,8 @@ final class GSHShellViewController: UIViewController {
             s.progressDelegate = self
             s.contentDelegate = self
             s.promptDelegate = self
+            // 用来拦截 dshbg:// —— 网页把自己的实际背景色报上来的通道
+            s.navigationDelegate = self
             session = s
 
             guard let engineView = s.engineView else {
@@ -494,5 +496,34 @@ enum GSHWorkspacePicker {
             })
             vc.present(a, animated: true)
         }
+    }
+}
+
+// MARK: - 页面背景色上报
+
+extension GSHShellViewController {
+
+    /// 拦截页面背景色上报（`dshbg://<hex>`）。
+    ///
+    /// 为什么需要这条通道：iOS 键盘弹起时，宿主 App 自己的视图会在下方
+    /// 露出来一块，用的宿主背景色。网页若是白底，露出来的黑边就很突兀。
+    /// 原生拿不到网页背景色（Gecko 没暴露 evaluateJS），所以让网页主动报：
+    /// 注入的 JS 给隐藏 iframe 设这个 src，这里拦下并拒绝导航，
+    /// 同时把颜色写进共享 UserDefaults（主程序和 appex 是两个进程，
+    /// 静态变量跨不过去；UserDefaults 在同一个 App 容器里是共享的）。
+    func onSubframeLoadRequest(session: GeckoSession,
+                               request: LoadRequest) async -> AllowOrDeny {
+        let uri = request.uri
+        guard uri.hasPrefix("dshbg://") else { return .allow }
+        let hex = String(uri.dropFirst("dshbg://".count))
+        // 只接受 6 位十六进制，避免脏数据被当颜色用
+        if hex.count == 6, hex.allSatisfy({ $0.isHexDigit }) {
+            let d = UserDefaults.standard
+            if d.string(forKey: "dsh.page.background") != hex {
+                d.set(hex, forKey: "dsh.page.background")
+                GSHLog("页面背景色 %@", hex)
+            }
+        }
+        return .deny
     }
 }
