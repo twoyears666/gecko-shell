@@ -176,7 +176,8 @@ private enum GSHJIT {
         let bundle = Bundle.main.bundlePath
         for name in ["jb_ptrace_jit", "ts_ptrace_jit"] {
             let p = (bundle as NSString).appendingPathComponent(name)
-            if FileManager.default.isExecutableFileAtPath(p) { return p }
+            // isExecutableFileAtPath 已废弃，新名字是 isExecutableFile(atPath:)
+            if FileManager.default.isExecutableFile(atPath: p) { return p }
         }
         return nil
     }
