@@ -205,8 +205,22 @@ private enum GSHJIT {
 
         var status: Int32 = 0
         waitpid(child, &status, 0)
-        if WIFEXITED(status) { return WEXITSTATUS(status) }
-        if WIFSIGNALED(status) { return 128 + WTERMSIG(status) }
+        // ⚠ WIFEXITED / WEXITSTATUS / WIFSIGNALED / WTERMSIG 是 **C 宏**，
+        // Swift 导入不了（CI 报 cannot find 'WIFSIGNALED' in scope）。
+        // 这里按 Darwin 的 <sys/wait.h> 定义手算位运算。
+        //
+        //   _WSTATUS(x)  = x & 0x7f
+        //   WIFEXITED    = _WSTATUS == 0
+        //   WEXITSTATUS  = (x >> 8) & 0xff
+        //   WIFSIGNALED  = _WSTATUS != 0 && _WSTATUS != 0x7f
+        //   WTERMSIG     = _WSTATUS
+        let wstatus = status & 0x7f
+        if wstatus == 0 {
+            return (status >> 8) & 0xff
+        }
+        if wstatus != 0x7f {
+            return 128 + wstatus
+        }
         return 0
     }
 }
