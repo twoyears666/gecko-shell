@@ -25,7 +25,6 @@
 import UIKit
 import GeckoView
 import Darwin
-import UniformTypeIdentifiers   // UTType(mimeType:) —— 网页文件选择器要按 MIME 过滤
 import ObjectiveC               // objc_setAssociatedObject —— 续命 picker delegate
 
 // MARK: - persona spawn（以 root 身份起子进程）
@@ -718,14 +717,8 @@ enum GSHFilePicker {
 
     private static func pick(from vc: UIViewController,
                              request: FilePickerPromptRequest) async -> [URL] {
-        // mimeTypes → UTType。认不出来就用 .item（任意文件）。
-        var types: [UTType] = request.mimeTypes.compactMap { UTType(mimeType: $0) }
-        if types.isEmpty { types = [.item] }
-
-        let picker = UIDocumentPickerViewController(
-            forOpeningContentTypes: types,
-            asCopy: true)                      // 复制进容器 → 拿到可读的普通路径
-        picker.allowsMultipleSelection = (request.mode == "multiple")
+        let picker = makePicker(mimeTypes: request.mimeTypes,
+                                multiple: request.mode == "multiple")
 
         return await withCheckedContinuation { cont in
             let delegate = GSHFilePickerDelegate { urls in
@@ -739,6 +732,44 @@ enum GSHFilePicker {
         }
     }
 
+
+
+    /// 造选择器。
+    ///
+    /// ⚠ 这个 framework 的部署目标是 **iOS 13.0**，而 `UTType` /
+    /// `init(forOpeningContentTypes:asCopy:)` 是 **iOS 14+** 的 API ——
+    /// 直接用会编译失败（'UTType' is only available in iOS 14.0 or newer）。
+    ///
+    /// 所以统一用 `init(documentTypes:in:)`：iOS 11 起就有，
+    /// 一路到 iOS 17 都还能用（iOS 14 起标了 deprecated，只是警告）。
+    /// 选它而不是双分支 + UTType，是为了**不引入 iOS 14 才有的模块**，
+    /// 编译风险最小。
+    ///
+    /// `in: .import` 会把文件**复制**进 App 容器 —— 这正是我们要的：
+    /// 拿到的是普通路径，Gecko 的引擎进程能直接读（安全作用域 URL
+    /// 跨进程拿不到授权）。
+    private static func makePicker(mimeTypes: [String],
+                                   multiple: Bool) -> UIDocumentPickerViewController {
+        // documentTypes 要的是 UTI 字符串，不是 MIME
+        let utis = mimeTypes.isEmpty ? ["public.item"] : mimeTypes.map(utiFor)
+        let picker = UIDocumentPickerViewController(documentTypes: utis,
+                                                    in: .import)
+        picker.allowsMultipleSelection = multiple
+        return picker
+    }
+
+    /// 粗略的 MIME → UTI 映射。只覆盖常见几类，其余一律 public.item
+    /// （iOS 会按实际文件类型再过滤，这里放宽不会选错文件）。
+    private static func utiFor(_ mime: String) -> String {
+        let m = mime.lowercased()
+        if m == "application/pdf" { return "com.adobe.pdf" }
+        if m.hasPrefix("image/") { return "public.image" }
+        if m.hasPrefix("video/") { return "public.movie" }
+        if m.hasPrefix("audio/") { return "public.audio" }
+        if m.hasPrefix("text/") { return "public.text" }
+        if m.hasPrefix("application/") { return "public.data" }
+        return "public.item"
+    }
 }
 
 /// 关联对象的键。必须放在文件作用域（不能放 enum 里）——
