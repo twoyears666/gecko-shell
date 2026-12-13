@@ -25,6 +25,8 @@
 import UIKit
 import GeckoView
 import Darwin
+import UniformTypeIdentifiers   // UTType(mimeType:) —— 网页文件选择器要按 MIME 过滤
+import ObjectiveC               // objc_setAssociatedObject —— 续命 picker delegate
 
 // MARK: - persona spawn（以 root 身份起子进程）
 //
@@ -510,6 +512,12 @@ extension GSHShellViewController: PromptDelegate {
 
     @MainActor
     func onPrompt(session: GeckoSession, request: PromptRequest) async -> PromptResponse? {
+        // 网页里的 <input type="file"> —— 前端「+」菜单的选文件就是走这里。
+        // 不处理的话点击完全没反应（之前就是这样）。
+        if case let .file(fileReq) = request {
+            return await GSHFilePicker.present(from: self, request: fileReq)
+        }
+
         guard let text = request as? TextPromptRequest else {
             return nil   // 其它类型交给默认处理
         }
@@ -676,5 +684,94 @@ extension GSHShellViewController {
             }
         }
         return .deny
+    }
+}
+
+// MARK: - 网页文件选择器
+
+/// 接管网页的 `<input type="file">`。
+///
+/// 为什么需要：GeckoView 的文件选择走 PromptDelegate 的 `.file` 事件，
+/// 宿主不实现就**什么都不会发生** —— 用户点「+」→ 选文件，界面毫无反应。
+///
+/// 关键点 `asCopy: true`：
+///   系统文件选择器返回的是**安全作用域 URL**，需要
+///   startAccessingSecurityScopedResource() 才能读；而 Gecko 的引擎进程
+///   是另一个进程，拿不到这个授权。所以让选择器先把文件**复制**进我们
+///   的容器，拿到的就是普通路径，Gecko 能直接读。
+///
+/// delegate 生命周期：UIDocumentPickerViewController.delegate 是 **weak**，
+/// 用局部变量会在函数返回时释放 → 回调永远不触发。所以用
+/// objc_setAssociatedObject 挂在 picker 上，随 picker 一起活到 dismiss。
+@MainActor
+enum GSHFilePicker {
+
+    /// 弹选择器，返回给 Gecko 的响应。
+    /// 取消时返回空数组（不是 nil —— nil 表示"交给默认处理"，等于没反应）。
+    static func present(from vc: UIViewController,
+                        request: FilePickerPromptRequest) async -> PromptResponse? {
+        let urls = await pick(from: vc, request: request)
+        let files = urls.map { $0.absoluteString }
+        GSHLog("文件选择：%d 个 → %@", files.count, files.joined(separator: ", "))
+        return PromptResponse.files(["files": files])
+    }
+
+    private static func pick(from vc: UIViewController,
+                             request: FilePickerPromptRequest) async -> [URL] {
+        // mimeTypes → UTType。认不出来就用 .item（任意文件）。
+        var types: [UTType] = request.mimeTypes.compactMap { UTType(mimeType: $0) }
+        if types.isEmpty { types = [.item] }
+
+        let picker = UIDocumentPickerViewController(
+            forOpeningContentTypes: types,
+            asCopy: true)                      // 复制进容器 → 拿到可读的普通路径
+        picker.allowsMultipleSelection = (request.mode == "multiple")
+
+        return await withCheckedContinuation { cont in
+            let delegate = GSHFilePickerDelegate { urls in
+                cont.resume(returning: urls)
+            }
+            picker.delegate = delegate
+            // 挂到 picker 上续命（delegate 是 weak，见上面的注释）
+            objc_setAssociatedObject(picker, &gFilePickerKey, delegate,
+                                     .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            vc.present(picker, animated: true)
+        }
+    }
+
+}
+
+/// 关联对象的键。必须放在文件作用域（不能放 enum 里）——
+/// `&x` 要的是稳定的全局地址。
+private var gFilePickerKey: UInt8 = 0
+
+/// UIDocumentPickerDelegate 的接收者。
+///
+/// 单独放在文件作用域、**不**标 @MainActor：
+/// UIDocumentPickerDelegate 的方法签名没有 MainActor 标注，如果嵌在
+/// @MainActor 的 enum 里会继承隔离属性，导致协议一致性检查失败。
+/// UIKit 本来就只在主线程回调这些方法，不需要额外标注。
+private final class GSHFilePickerDelegate: NSObject, UIDocumentPickerDelegate {
+    private let done: ([URL]) -> Void
+    private var finished = false
+
+    init(done: @escaping ([URL]) -> Void) {
+        self.done = done
+    }
+
+    private func finish(_ urls: [URL]) {
+        // 取消和选中可能都会触发，只认第一次
+        guard !finished else { return }
+        finished = true
+        done(urls)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController,
+                        didPickDocumentsAt urls: [URL]) {
+        finish(urls)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finish([])
     }
 }
