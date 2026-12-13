@@ -26,6 +26,7 @@ import UIKit
 import GeckoView
 import Darwin
 import ObjectiveC               // objc_setAssociatedObject —— 续命 picker delegate
+import PhotosUI                 // PHPickerViewController（相册选择，iOS 14+ 才有）
 
 // MARK: - persona spawn（以 root 身份起子进程）
 //
@@ -484,7 +485,39 @@ extension GSHShellViewController: ContentDelegate {
     }
 
     func onPageBackgroundColorChange(session: GeckoSession, color: UIColor) {
-        GSHLog("onPageBackgroundColorChange: \(color)")
+        // 把网页的实际背景色存进共享 UserDefaults，宿主 App 读它去填
+        // 键盘弹起后露出来的那块区域。
+        //
+        // 为什么用 UserDefaults 而不是静态变量：主程序和 appex 是两个
+        // 进程，静态变量跨不过去；UserDefaults 在同一个 App 容器里共享。
+        //
+        // ⚠ 不要用 JS 探测 + 自定义 URL scheme 那条路 —— Gecko 本来就
+        // 会算好背景色通过这个回调送上来，自己再探一遍既多余又不可靠
+        // （iframe 导航不一定触发子框架回调）。
+        let hex = Self.hexString(from: color, traits: view.traitCollection)
+        guard let hex else { return }
+        let d = UserDefaults.standard
+        if d.string(forKey: GSHPageBackground.defaultsKey) != hex {
+            d.set(hex, forKey: GSHPageBackground.defaultsKey)
+            GSHLog("页面背景色 → #%@", hex)
+        }
+    }
+
+    /// UIColor → 6 位 hex（不含 #）。
+    ///
+    /// 动态色（深色/浅色两套）要先用当前 trait 解析，否则拿到的是
+    /// 未解析的占位值。
+    private static func hexString(from color: UIColor,
+                                  traits: UITraitCollection) -> String? {
+        let resolved = color.resolvedColor(with: traits)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard resolved.getRed(&r, green: &g, blue: &b, alpha: &a) else {
+            return nil
+        }
+        // 太透明说明这块是透出原生背景的，不算
+        if a < 0.06 { return nil }
+        func c(_ v: CGFloat) -> Int { max(0, min(255, Int((v * 255).rounded()))) }
+        return String(format: "%02x%02x%02x", c(r), c(g), c(b))
     }
 
     func onCrash(session: GeckoSession) {
@@ -693,73 +726,186 @@ extension GSHShellViewController {
 /// 为什么需要：GeckoView 的文件选择走 PromptDelegate 的 `.file` 事件，
 /// 宿主不实现就**什么都不会发生** —— 用户点「+」→ 选文件，界面毫无反应。
 ///
-/// 关键点 `asCopy: true`：
-///   系统文件选择器返回的是**安全作用域 URL**，需要
-///   startAccessingSecurityScopedResource() 才能读；而 Gecko 的引擎进程
-///   是另一个进程，拿不到这个授权。所以让选择器先把文件**复制**进我们
-///   的容器，拿到的就是普通路径，Gecko 能直接读。
+/// 三条关键设计：
 ///
-/// delegate 生命周期：UIDocumentPickerViewController.delegate 是 **weak**，
-/// 用局部变量会在函数返回时释放 → 回调永远不触发。所以用
-/// objc_setAssociatedObject 挂在 picker 上，随 picker 一起活到 dismiss。
+/// 1. **先问来源**：弹「照片 / 文件 / 取消」。
+///    网页的 file input 只能弹文件选择器，但用户想要相册，所以这里
+///    自己加一层选择。选相册走 PHPicker，选文件走 UIDocumentPicker。
+///
+/// 2. **复制到我们自己的目录**再交给 Gecko。
+///    系统选择器给的是**安全作用域 URL**，要
+///    `startAccessingSecurityScopedResource()` 才能读；而 Gecko 的引擎
+///    进程是另一个进程，拿不到这个授权 → 上传会静默失败（表现就是
+///    「选了也没用」）。所以统一复制到
+///    /var/mobile/Media/deepseek-harness/cache/tmp/，给普通路径。
+///
+/// 3. **delegate 必须续命**：UIDocumentPickerViewController.delegate 和
+///    PHPickerViewController.delegate 都是 **weak**，用局部变量会在函数
+///    返回时释放 → 回调永远不触发。用 objc_setAssociatedObject 挂在
+///    picker 上，随 picker 一起活到 dismiss。
 @MainActor
 enum GSHFilePicker {
 
-    /// 弹选择器，返回给 Gecko 的响应。
-    /// 取消时返回空数组（不是 nil —— nil 表示"交给默认处理"，等于没反应）。
+    /// 上传暂存目录。Gecko 引擎进程能直接读这里。
+    static let uploadDir = "/var/mobile/Media/deepseek-harness/cache/tmp"
+
     static func present(from vc: UIViewController,
                         request: FilePickerPromptRequest) async -> PromptResponse? {
-        let urls = await pick(from: vc, request: request)
-        let files = urls.map { $0.absoluteString }
+        let multiple = isMultiple(request.mode)
+
+        let choice = await askSource(from: vc, multiple: multiple)
+        var urls: [URL] = []
+        switch choice {
+        case .photos:
+            urls = await pickPhotos(from: vc, multiple: multiple)
+        case .files:
+            urls = await pickFiles(from: vc, request: request, multiple: multiple)
+        case .cancel:
+            break
+        }
+
+        // 复制到自己的目录 → 普通路径，跨进程可读
+        let copied = urls.compactMap { copyIntoUploadDir($0) }
+        let files = copied.map { $0.absoluteString }
         GSHLog("文件选择：%d 个 → %@", files.count, files.joined(separator: ", "))
         return PromptResponse.files(["files": files])
     }
 
-    private static func pick(from vc: UIViewController,
-                             request: FilePickerPromptRequest) async -> [URL] {
-        let picker = makePicker(mimeTypes: request.mimeTypes,
-                                multiple: request.mode == "multiple")
+    // MARK: 来源选择
 
+    private enum Source { case photos, files, cancel }
+
+    private static func askSource(from vc: UIViewController,
+                                  multiple: Bool) async -> Source {
+        await withCheckedContinuation { cont in
+            let sheet = UIAlertController(title: "选择来源", message: nil,
+                                          preferredStyle: .actionSheet)
+            sheet.addAction(UIAlertAction(title: "照片", style: .default) { _ in
+                cont.resume(returning: .photos)
+            })
+            sheet.addAction(UIAlertAction(title: "文件", style: .default) { _ in
+                cont.resume(returning: .files)
+            })
+            sheet.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in
+                cont.resume(returning: .cancel)
+            })
+            // iPad 上 actionSheet 必须给 popover 锚点，否则会崩
+            if let pop = sheet.popoverPresentationController {
+                pop.sourceView = vc.view
+                pop.sourceRect = CGRect(x: vc.view.bounds.midX,
+                                        y: vc.view.bounds.midY,
+                                        width: 0, height: 0)
+                pop.permittedArrowDirections = []
+            }
+            vc.present(sheet, animated: true)
+        }
+    }
+
+    // MARK: 相册
+
+    private static func pickPhotos(from vc: UIViewController,
+                                   multiple: Bool) async -> [URL] {
+        guard #available(iOS 14.0, *) else {
+            // iOS 13 没有 PHPicker，退到文件选择器（相册里的图也能通过
+            // 「浏览」访问到一部分）
+            return await pickFilesRaw(from: vc, utis: ["public.image"],
+                                      multiple: multiple)
+        }
         return await withCheckedContinuation { cont in
-            let delegate = GSHFilePickerDelegate { urls in
-                cont.resume(returning: urls)
+            var config = PHPickerConfiguration()
+            config.filter = .images
+            config.selectionLimit = multiple ? 0 : 1   // 0 = 不限
+            let picker = PHPickerViewController(configuration: config)
+
+            let delegate = PhotoDelegate { results in
+                // PHPicker 给的是 itemProvider，不是 URL —— 要把 Data 落盘
+                Task { @MainActor in
+                    var out: [URL] = []
+                    for r in results {
+                        if let u = await loadImage(from: r) { out.append(u) }
+                    }
+                    cont.resume(returning: out)
+                }
             }
             picker.delegate = delegate
-            // 挂到 picker 上续命（delegate 是 weak，见上面的注释）
             objc_setAssociatedObject(picker, &gFilePickerKey, delegate,
                                      .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
             vc.present(picker, animated: true)
         }
     }
 
+    /// 从 PHPickerResult 读出图片并写到上传目录。
+    private static func loadImage(from result: Any) async -> URL? {
+        guard #available(iOS 14.0, *),
+              let r = result as? PHPickerResult else { return nil }
+        let provider = r.itemProvider
+        guard provider.hasItemConformingToTypeIdentifier("public.image") else {
+            return nil
+        }
+        return await withCheckedContinuation { cont in
+            provider.loadFileRepresentation(forTypeIdentifier: "public.image") {
+                url, _ in
+                guard let url else { cont.resume(returning: nil); return }
+                // 这个临时文件在回调返回后就会被删，必须立刻复制
+                let dest = makeDestURL(ext: url.pathExtension)
+                try? FileManager.default.copyItem(at: url, to: dest)
+                cont.resume(returning: FileManager.default.fileExists(atPath: dest.path) ? dest : nil)
+            }
+        }
+    }
 
+    // MARK: 文件
+
+    private static func pickFiles(from vc: UIViewController,
+                                  request: FilePickerPromptRequest,
+                                  multiple: Bool) async -> [URL] {
+        let utis = request.mimeTypes.isEmpty
+            ? ["public.item"]
+            : request.mimeTypes.map(utiFor)
+        return await pickFilesRaw(from: vc, utis: utis, multiple: multiple)
+    }
 
     /// 造选择器。
     ///
     /// ⚠ 这个 framework 的部署目标是 **iOS 13.0**，而 `UTType` /
     /// `init(forOpeningContentTypes:asCopy:)` 是 **iOS 14+** 的 API ——
-    /// 直接用会编译失败（'UTType' is only available in iOS 14.0 or newer）。
+    /// 直接用会编译失败。所以统一用 `init(documentTypes:in:)`：
+    /// iOS 11 起就有，一路到 17 都能用（14 起标 deprecated，只是警告）。
     ///
-    /// 所以统一用 `init(documentTypes:in:)`：iOS 11 起就有，
-    /// 一路到 iOS 17 都还能用（iOS 14 起标了 deprecated，只是警告）。
-    /// 选它而不是双分支 + UTType，是为了**不引入 iOS 14 才有的模块**，
-    /// 编译风险最小。
-    ///
-    /// `in: .import` 会把文件**复制**进 App 容器 —— 这正是我们要的：
-    /// 拿到的是普通路径，Gecko 的引擎进程能直接读（安全作用域 URL
-    /// 跨进程拿不到授权）。
-    private static func makePicker(mimeTypes: [String],
-                                   multiple: Bool) -> UIDocumentPickerViewController {
-        // documentTypes 要的是 UTI 字符串，不是 MIME
-        let utis = mimeTypes.isEmpty ? ["public.item"] : mimeTypes.map(utiFor)
+    /// `in: .open` 给的是安全作用域 URL（我们在外面复制），
+    /// 不用 `.import` —— 因为 no-container 环境下 import 的落点不可控。
+    private static func pickFilesRaw(from vc: UIViewController,
+                                     utis: [String],
+                                     multiple: Bool) async -> [URL] {
         let picker = UIDocumentPickerViewController(documentTypes: utis,
-                                                    in: .import)
+                                                    in: .open)
         picker.allowsMultipleSelection = multiple
-        return picker
+
+        return await withCheckedContinuation { cont in
+            let delegate = FileDelegate { urls in
+                cont.resume(returning: urls)
+            }
+            picker.delegate = delegate
+            objc_setAssociatedObject(picker, &gFilePickerKey, delegate,
+                                     .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            vc.present(picker, animated: true)
+        }
+    }
+
+    // MARK: 工具
+
+    /// mode 的取值可能是 "single"/"multiple"/"folder"，也可能是个数字。
+    /// 宽松判断，避免因为取值不同导致多选失效。
+    private static func isMultiple(_ mode: String) -> Bool {
+        let m = mode.lowercased()
+        if m.contains("multi") { return true }
+        if m.contains("folder") { return true }
+        if let n = Int(m), n > 1 { return true }
+        return false
     }
 
     /// 粗略的 MIME → UTI 映射。只覆盖常见几类，其余一律 public.item
-    /// （iOS 会按实际文件类型再过滤，这里放宽不会选错文件）。
+    /// （iOS 会按实际文件类型再过滤，放宽不会选错文件）。
     private static func utiFor(_ mime: String) -> String {
         let m = mime.lowercased()
         if m == "application/pdf" { return "com.adobe.pdf" }
@@ -770,39 +916,84 @@ enum GSHFilePicker {
         if m.hasPrefix("application/") { return "public.data" }
         return "public.item"
     }
-}
 
-/// 关联对象的键。必须放在文件作用域（不能放 enum 里）——
-/// `&x` 要的是稳定的全局地址。
-private var gFilePickerKey: UInt8 = 0
+    private static func makeDestURL(ext: String) -> URL {
+        let dir = URL(fileURLWithPath: uploadDir, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir,
+                                                 withIntermediateDirectories: true)
+        let name = "upload-\(UUID().uuidString).\(ext.isEmpty ? "dat" : ext)"
+        return dir.appendingPathComponent(name)
+    }
+
+    /// 把选中的文件复制进上传目录，返回新 URL。
+    /// 安全作用域 URL 必须先 startAccessing，否则读不到。
+    private static func copyIntoUploadDir(_ url: URL) -> URL? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        let dest = makeDestURL(ext: url.pathExtension)
+        do {
+            try FileManager.default.copyItem(at: url, to: dest)
+            return dest
+        } catch {
+            GSHLog("复制文件失败 %@: %@", url.lastPathComponent,
+                   error.localizedDescription)
+            return nil
+        }
+    }
+}
 
 /// UIDocumentPickerDelegate 的接收者。
 ///
 /// 单独放在文件作用域、**不**标 @MainActor：
 /// UIDocumentPickerDelegate 的方法签名没有 MainActor 标注，如果嵌在
 /// @MainActor 的 enum 里会继承隔离属性，导致协议一致性检查失败。
-/// UIKit 本来就只在主线程回调这些方法，不需要额外标注。
-private final class GSHFilePickerDelegate: NSObject, UIDocumentPickerDelegate {
+private final class FileDelegate: NSObject, UIDocumentPickerDelegate {
     private let done: ([URL]) -> Void
     private var finished = false
 
-    init(done: @escaping ([URL]) -> Void) {
-        self.done = done
-    }
+    init(done: @escaping ([URL]) -> Void) { self.done = done }
 
     private func finish(_ urls: [URL]) {
-        // 取消和选中可能都会触发，只认第一次
-        guard !finished else { return }
+        guard !finished else { return }     // 取消和选中可能都触发，只认第一次
         finished = true
         done(urls)
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController,
-                        didPickDocumentsAt urls: [URL]) {
-        finish(urls)
-    }
+                        didPickDocumentsAt urls: [URL]) { finish(urls) }
 
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         finish([])
     }
+}
+
+/// PHPickerViewControllerDelegate 的接收者。
+///
+/// 整个类标 @available(iOS 14.0, *)：它遵循的
+/// PHPickerViewControllerDelegate 协议本身就是 iOS 14+ 的，
+/// 不标的话在 13.0 的部署目标下会编译失败。
+@available(iOS 14.0, *)
+private final class PhotoDelegate: NSObject, PHPickerViewControllerDelegate {
+    private let done: ([Any]) -> Void
+    private var finished = false
+
+    init(done: @escaping ([Any]) -> Void) { self.done = done }
+
+    func picker(_ picker: PHPickerViewController,
+                didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !finished else { return }
+        finished = true
+        done(results)
+    }
+}
+
+/// 关联对象的键。必须放在文件作用域（不能放 enum 里）——
+/// `&x` 要的是稳定的全局地址。
+private var gFilePickerKey: UInt8 = 0
+
+/// 页面背景色在 UserDefaults 里的键。宿主 App（dsh）读同一个键。
+public enum GSHPageBackground {
+    public static let defaultsKey = "dsh.page.background"
 }
